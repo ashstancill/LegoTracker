@@ -13,6 +13,7 @@
   --unboxed: #a16207;
   --displayed: #7c3aed;
   --storage: #0f766e;
+  --wishlist: #db2777;
   --radius: 14px;
   --shadow: 0 1px 2px rgba(0,0,0,.05), 0 4px 14px rgba(0,0,0,.05);
   --card-min: 210px;
@@ -22,7 +23,7 @@
   :root {
     --bg: #121317; --panel: #1b1d23; --panel-2: #22252c; --line: #2e3139;
     --text: #eceef2; --muted: #9a9ea8; --shadow: 0 1px 2px rgba(0,0,0,.3), 0 6px 20px rgba(0,0,0,.25);
-    --boxed: #60a5fa; --unboxed: #fbbf24; --displayed: #a78bfa; --storage: #2dd4bf;
+    --boxed: #60a5fa; --unboxed: #fbbf24; --displayed: #a78bfa; --storage: #2dd4bf; --wishlist: #f472b6;
     color-scheme: dark;
   }
 }
@@ -174,13 +175,15 @@ select.sel { padding: 8px 30px 8px 11px; border-radius: 10px; border: 1px solid 
 .check input { accent-color: var(--accent); width: 16px; height: 16px; }
 .section-title { grid-column: span 6; font-size: 12px; font-weight: 750; text-transform: uppercase; letter-spacing: .06em;
   color: var(--muted); margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
-.status-pick { grid-column: span 6; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.status-pick { grid-column: span 6; display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.status-pick.four { grid-template-columns: repeat(4, 1fr); }
 .status-pick button { border: 1.5px solid var(--line); background: var(--panel-2); border-radius: 11px; padding: 10px 6px; cursor: pointer;
   font-weight: 650; font-size: 13.5px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .status-pick button span { font-size: 11px; font-weight: 500; color: var(--muted); }
 .status-pick button.on { border-color: currentColor; }
 .status-pick button.boxed.on { color: var(--boxed); } .status-pick button.unboxed.on { color: var(--unboxed); }
 .status-pick button.displayed.on { color: var(--displayed); } .status-pick button.storage.on { color: var(--storage); }
+.status-pick button.wishlist.on { color: var(--wishlist); }
 @media (max-width: 560px) { .status-pick { grid-template-columns: repeat(2, 1fr); } }
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px; border: 1px solid var(--line);
@@ -263,3 +266,32 @@ main { padding-bottom: 30px; }
   .groups.compact .group { width: 100%; padding: 10px; }
   .groups.compact .group .grid { grid-template-columns: repeat(auto-fill, minmax(min(var(--card-min), calc(50% - 7px)), 1fr)); }
 }
+
+/* wishlist */
+.pill.wishlist { background: var(--wishlist); }
+.seg button.wish { display: inline-flex; align-items: center; gap: 4px; }
+.seg button.wish svg { color: var(--wishlist); }
+.seg button.wish.on { background: var(--wishlist); color: #fff; }
+.seg button.wish.on svg { color: #fff; }
+.wishbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: color-mix(in srgb, var(--wishlist) 9%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--wishlist) 30%, var(--line)); border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; }
+.wishbar > div:first-child { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wishbar svg { color: var(--wishlist); }
+.card.is-wish { border-style: dashed; }
+
+/* set detail: wider, with info panel */
+.modal.wide { max-width: 1000px; }
+.info { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.info-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; }
+.info-head h3 { margin: 0; font-size: 16px; }
+.info-sec { margin-top: 12px; }
+.info-sec h4 { margin: 0 0 8px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.info-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.info-grid > div { background: var(--panel-2); border-radius: 10px; padding: 9px 11px; min-width: 0; }
+.info-grid .k { font-size: 11px; color: var(--muted); font-weight: 650; text-transform: uppercase; letter-spacing: .04em; }
+.info-grid .v { font-weight: 700; font-size: 15.5px; margin-top: 1px; overflow-wrap: anywhere; }
+.info-grid .sub { font-size: 12px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
+.linkrow { display: flex; flex-wrap: wrap; gap: 6px; }
+.linkrow .btn { text-decoration: none; }
+@media (max-width: 560px) { .status-pick { grid-template-columns: repeat(2, 1fr); } .info-grid { grid-template-columns: repeat(2, 1fr); } }
+a.btn { text-decoration: none; }

@@ -9,14 +9,22 @@ A self-hosted tracker for a LEGO collection. It keeps what you spent, what the c
 - **Spending:** RRP by default, or tick *I paid a different amount* to record what you actually paid.
 - **Values:** updated daily from BrickLink's price guide (or BrickEconomy, with Premium). Sealed sets use the new price and opened sets the used price (you can change this). You can also fix a value by hand.
 - **Status:** Boxed, Unboxed, Displayed or In storage, plus free-form **storage tags** ("Box 3", "Loft") and a bag count.
+- **Wishlist:** sets you want, kept out of every total. When you buy one, **I bought it** moves it into your collection with what you paid and the date.
+- **Share your wishlist** with a private read-only link (turn it on, off or change it any time), or save it as a PDF. It shows RRP, the lowest recent BrickLink price and links to shops.
+- **Set info:** each set shows regional RRPs, new and used value, growth, forecasts (BrickEconomy), recent BrickLink sales, release and retirement dates, age, box size, weight, barcodes and shop links.
+- **Values for new sets fetch straight away**, at the new price for boxed and wishlist sets and the used price for opened ones.
 - **History:** collection value and per-set value over time.
 - **CSV import and export**, JSON backup and restore, an optional password, a setup wizard, and a full reset (type `RESET` to confirm) that returns to the wizard.
 
 ## Screenshots
 
-| Set details | Storage view |
+| Set details | Set info |
 | --- | --- |
-| ![Set details: status, storage tags, paid vs RRP, value history](docs/set-detail.png) | ![List view filtered to In storage](docs/storage-list.png) |
+| ![Set details: status, storage tags, paid vs RRP, value history](docs/set-detail.png) | ![Set info: regional RRP, growth, BrickLink sales, dates, barcodes, shop links](docs/set-info.png) |
+| **Wishlist** | **Shared wishlist page (also prints to PDF)** |
+| ![Wishlist tab](docs/wishlist.png) | ![Shared wishlist page](docs/wishlist-share.png) |
+| **Storage view** | |
+| ![List view filtered to In storage](docs/storage-list.png) | |
 | **Add by set number** | **Dark mode** |
 | ![Adding a set by number](docs/add-set.png) | ![Dark mode](docs/grid-dark.png) |
 
@@ -69,13 +77,23 @@ Create the data folder first so it's owned by the right user (`mkdir data`), the
 
 Everything lives in `/data`: `legotracker.db` (SQLite), `images/` (cached box art) and `secret.key` (session signing).
 
+## Sharing the wishlist
+
+Open the **Wishlist** tab and press **Share or save as PDF**.
+
+- **Save as PDF** opens a printable page; choose *Save as PDF* in the print dialog. It works without turning sharing on.
+- **Create link** makes a private address like `http://<host>:8716/share/<random>`. Anyone with it can see the wishlist, but nothing else, and no password is needed. **New link** makes the old one stop working; **Turn off sharing** disables it.
+- The link only works where people can reach your server. To share outside your home network, expose LegoTracker (or just `/share/` and `/static/`) through something like Tailscale Funnel or a reverse proxy.
+
+Shop links are searches on each site for the set number, because none of these shops offer a free price API.
+
 ## Importing a spreadsheet
 
 Import from the setup wizard, or later from **Settings → Import & backup → Import CSV**. Columns are matched by name, in any order, and any you don't have can be left out. It recognises: `Set Number`, `Title`, `Theme`, `Subtheme`, `Pieces`, `RRP`, `Paid`, `Value…` (e.g. `Value 2026`), `Released`/`Year`, `Retired?`, `Status`, `Storage Box`, `# Bags`, `Tags` (`;`-separated) and `Notes`. See [`app/static/example.csv`](app/static/example.csv).
 
 - Google Sheets and Excel exports both work: UTF-8 or Windows encoding, comma or semicolon separated.
 - Currency symbols and thousands separators are handled.
-- `Status` accepts Boxed, Unboxed, Displayed or In storage.
+- `Status` accepts Boxed, Unboxed, Displayed, In storage or Wishlist.
 - A value of `0` is treated as *unknown*.
 - A numeric `Storage Box` becomes a `Box N` tag and puts the set *In storage*.
 - Rows without a set number and title (such as totals rows) are skipped.

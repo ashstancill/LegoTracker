@@ -63,7 +63,10 @@ CREATE TABLE IF NOT EXISTS collection_history (
 """
 
 # Simple forward-only migrations: (version, sql)
-MIGRATIONS: list[tuple[int, str]] = []
+MIGRATIONS: list[tuple[int, str]] = [
+    (1, "ALTER TABLE sets ADD COLUMN info TEXT DEFAULT '{}'"),
+    (2, "ALTER TABLE sets ADD COLUMN acquired TEXT"),
+]
 
 
 def connect() -> sqlite3.Connection:

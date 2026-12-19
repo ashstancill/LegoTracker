@@ -8,7 +8,10 @@ const STATUS = {
   unboxed: { label: "Unboxed", hint: "Opened, not out" },
   displayed: { label: "Displayed", hint: "Built & on show" },
   storage: { label: "In storage", hint: "Bagged / boxed away" },
+  wishlist: { label: "Wishlist", hint: "Want to buy" },
 };
+const OWNED = ["boxed", "unboxed", "displayed", "storage"];
+const REGION_CUR = { US: "$", UK: "£", CA: "C$", EU: "€", AU: "A$" };
 const ICON = {
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
@@ -17,6 +20,9 @@ const ICON = {
   x: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
   list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>',
+  heart: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.2 3 4.5 6.6 4.5c2 0 3.6 1.1 4.4 2.6.8-1.5 2.4-2.6 4.4-2.6 3.6 0 5.7 3.7 4.2 7.2C19.5 16.4 12 21 12 21z"/></svg>',
+  share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg>',
+  ext: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M14 4h6v6M20 4l-9 9M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>',
   brick: '<svg viewBox="0 0 64 64" fill="currentColor"><rect x="4" y="22" width="56" height="34" rx="5"/><rect x="10" y="10" width="16" height="14" rx="4"/><rect x="38" y="10" width="16" height="14" rx="4"/></svg>',
 };
 
@@ -221,7 +227,7 @@ function wireProviderTests(root) {
 function filtered() {
   const v = S.view, q = v.q.trim().toLowerCase();
   let rows = S.sets.filter((s) => {
-    if (v.status !== "all" && s.status !== v.status) return false;
+    if (v.status === "all" ? s.status === "wishlist" : s.status !== v.status) return false;
     if (v.theme && s.theme !== v.theme) return false;
     if (v.tag && !s.tags.some((t) => String(t.id) === v.tag)) return false;
     if (v.retired === "yes" && s.retired !== true) return false;
@@ -274,13 +280,14 @@ function renderMain() {
   const hist = (st.history || []).map((h) => h.total_value);
   const themes = [...new Set(S.sets.map((s) => s.theme).filter(Boolean))].sort();
   const counts = Object.fromEntries(Object.keys(STATUS).map((k) => [k, S.sets.filter((s) => s.status === k).length]));
+  const ownedCount = S.sets.length - counts.wishlist;
   const rows = filtered();
 
   const rf = S.refresh;
   main.innerHTML = `
     ${rf && rf.running ? `<div class="refresh-banner">${ICON.refresh.replace("<svg", '<svg class="spin" width="16"')}<span>Updating values… ${rf.done}/${rf.total}</span><div class="progress"><i style="width:${rf.total ? (rf.done / rf.total) * 100 : 0}%"></i></div></div>` : ""}
     <section class="stats">
-      <div class="stat"><div class="label">Sets</div><div class="value num">${fmtN(st.sets)}</div><div class="sub">${counts.boxed} boxed · ${counts.displayed} displayed</div></div>
+      <div class="stat"><div class="label">Sets</div><div class="value num">${fmtN(st.sets)}</div><div class="sub">${counts.boxed} boxed · ${counts.displayed} displayed${counts.wishlist ? ` · ${counts.wishlist} wished for` : ""}</div></div>
       <div class="stat"><div class="label">Pieces</div><div class="value num">${fmtN(st.pieces)}</div><div class="sub">${st.sets ? fmtN(Math.round(st.pieces / st.sets)) : 0} per set on average</div></div>
       <div class="stat"><div class="label">Spent</div><div class="value num">${fmt(st.spent, { round: true })}</div><div class="sub">RRP, or what you actually paid</div></div>
       <div class="stat"><div class="label">Worth now</div><div class="value num">${fmt(st.value, { round: true })}</div><div class="sub">${st.valued_sets}/${st.sets} sets valued</div>${sparkline(hist)}</div>
@@ -290,8 +297,9 @@ function renderMain() {
     <section class="toolbar">
       <div class="search">${ICON.search}<input id="f-q" placeholder="Search sets, numbers, tags…" value="${esc(v.q)}"></div>
       <div class="seg" id="f-status">
-        <button data-s="all" class="${v.status === "all" ? "on" : ""}">All<span class="count">${S.sets.length}</span></button>
-        ${Object.entries(STATUS).map(([k, o]) => `<button data-s="${k}" class="${v.status === k ? "on" : ""}">${o.label}<span class="count">${counts[k]}</span></button>`).join("")}
+        <button data-s="all" class="${v.status === "all" ? "on" : ""}">All<span class="count">${ownedCount}</span></button>
+        ${OWNED.map((k) => `<button data-s="${k}" class="${v.status === k ? "on" : ""}">${STATUS[k].label}<span class="count">${counts[k]}</span></button>`).join("")}
+        <button data-s="wishlist" class="wish ${v.status === "wishlist" ? "on" : ""}">${ICON.heart.replace("<svg", '<svg width="12" height="12"')} Wishlist<span class="count">${counts.wishlist}</span></button>
       </div>
       <select class="sel" id="f-theme"><option value="">All themes</option>${themes.map((t) => `<option ${v.theme === t ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
       ${S.tags.length ? `<select class="sel" id="f-tag"><option value="">All storage</option>${S.tags.map((t) => `<option value="${t.id}" ${v.tag === String(t.id) ? "selected" : ""}>${esc(t.name)} (${t.count})</option>`).join("")}</select>` : ""}
@@ -305,6 +313,7 @@ function renderMain() {
       <label class="range hide-sm" title="Card size"><input type="range" id="f-size" min="160" max="320" step="10" value="${v.size}"></label>
       </div><div class="seg"><button data-l="grid" class="${v.layout === "grid" ? "on" : ""}" title="Grid">${ICON.grid.replace("<svg", '<svg width="16" height="16"')}</button><button data-l="list" class="${v.layout === "list" ? "on" : ""}" title="List">${ICON.list.replace("<svg", '<svg width="16" height="16"')}</button></div>
     </section>
+    ${v.status === "wishlist" ? `<div class="wishbar"><div>${ICON.heart.replace("<svg", '<svg width="18" height="18"')}<b>Wishlist</b> <span class="src num">${st.wishlist} set${st.wishlist === 1 ? "" : "s"} · ${fmt(st.wishlist_rrp, { round: true })} at RRP${st.wishlist_value ? ` · ${fmt(st.wishlist_value, { round: true })} at today's prices` : ""}</span></div><div class="spacer"></div><button class="btn small" id="b-share">${ICON.share}Share or save as PDF</button></div><p class="src" style="margin:-4px 2px 12px">Wishlist sets don't count towards your totals. Open one and press <b>I bought it</b> to move it into your collection.</p>` : ""}
     <section id="sets">${renderSets(rows)}</section>`;
 
   const upd = (k, val) => { v[k] = val; saveView(); renderMain(); };
@@ -319,6 +328,7 @@ function renderMain() {
   $("#f-size").oninput = (e) => { v.size = +e.target.value; saveView(); document.documentElement.style.setProperty("--card-min", v.size + "px"); };
   $$("[data-l]").forEach((b) => (b.onclick = () => upd("layout", b.dataset.l)));
   $$("[data-gl]").forEach((b) => (b.onclick = () => upd("groupLayout", b.dataset.gl)));
+  $("#b-share") && ($("#b-share").onclick = openShare);
   wireCards();
 }
 
@@ -332,18 +342,21 @@ function imgTag(s, cls = "") {
   return `<img class="${cls}" loading="lazy" src="/api/image/${s.id}?v=${encodeURIComponent(s.image_url || "")}" alt="" onerror="phSwap(this, ${s.id})">`;
 }
 
+function bestNew(s) { const b = s.info?.bl_new; return b && b.min ? b.min : null; }
 function card(s) {
   const st = STATUS[s.status] || STATUS.displayed;
   const paidLabel = s.paid != null ? "Paid" : "RRP";
-  return `<article class="card" data-id="${s.id}">
+  return `<article class="card${s.status === "wishlist" ? " is-wish" : ""}" data-id="${s.id}">
     <div class="img">${imgTag(s)}<span class="pill ${s.status}">${st.label}</span>${s.retired ? '<span class="ret">RETIRED</span>' : ""}</div>
     <div class="body">
       <div class="top"><span>#${esc(s.set_number)}</span><span>${s.year || ""}</span></div>
       <div class="title">${esc(s.title)}</div>
       <div class="theme">${esc(s.theme)}${s.subtheme ? ` › ${esc(s.subtheme)}` : ""} · ${fmtN(s.pieces)} pcs</div>
       ${s.tags.length ? `<div class="tags">${s.tags.map((t) => `<span class="tag">${esc(t.name)}</span>`).join("")}${s.bags ? `<span class="tag" style="opacity:.7">${s.bags} bag${s.bags == 1 ? "" : "s"}</span>` : ""}</div>` : ""}
-      <div class="money num"><div><div class="k">${paidLabel}</div><div class="v">${fmt(s.spent)}</div></div>
-        <div class="r"><div class="k">Worth</div><div class="v">${fmt(s.value)}</div>${delta(s.value, s.spent)}</div></div>
+      ${s.status === "wishlist" ? `<div class="money num"><div><div class="k">RRP</div><div class="v">${fmt(s.rrp)}</div></div>
+        <div class="r"><div class="k">${bestNew(s) != null ? "BrickLink from" : "Now"}</div><div class="v">${fmt(bestNew(s) ?? s.value)}</div>${s.retired ? '<span class="delta src">retired</span>' : ""}</div></div>` :
+      `<div class="money num"><div><div class="k">${paidLabel}</div><div class="v">${fmt(s.spent)}</div></div>
+        <div class="r"><div class="k">Worth</div><div class="v">${fmt(s.value)}</div>${delta(s.value, s.spent)}</div></div>`}
     </div></article>`;
 }
 
@@ -354,7 +367,7 @@ function renderSets(rows) {
     return `<div class="list"><table><thead><tr><th></th><th>Set</th><th>Name</th><th>Theme</th><th class="r">Pieces</th><th class="r">Year</th><th>Status</th><th>Storage</th><th class="r">Spent</th><th class="r">Worth</th><th class="r">Gain</th></tr></thead><tbody>
       ${rows.map((s) => `<tr data-id="${s.id}"><td>${imgTag(s)}</td><td>${esc(s.set_number)}</td><td><b>${esc(s.title)}</b>${s.retired ? ' <span class="badge">Retired</span>' : ""}</td><td>${esc(s.theme)}${s.subtheme ? ` › ${esc(s.subtheme)}` : ""}</td>
       <td class="r num">${fmtN(s.pieces)}</td><td class="r">${s.year || ""}</td><td>${STATUS[s.status]?.label}</td><td>${s.tags.map((t) => `<span class="tag">${esc(t.name)}</span>`).join(" ")}</td>
-      <td class="r num">${fmt(s.spent)}${s.paid != null ? "" : ' <span class="src">RRP</span>'}</td><td class="r num">${fmt(s.value)}</td><td class="r num">${delta(s.value, s.spent)}</td></tr>`).join("")}
+      <td class="r num">${fmt(s.spent)}${s.paid != null ? "" : ' <span class="src">RRP</span>'}</td><td class="r num">${fmt(s.value)}</td><td class="r num">${s.status === "wishlist" ? '<span class="src">wishlist</span>' : delta(s.value, s.spent)}</td></tr>`).join("")}
       </tbody></table></div>`;
   }
   if (S.view.group === "none") return `<div class="grid">${rows.map(card).join("")}</div>`;
@@ -366,8 +379,8 @@ function renderSets(rows) {
   else if (S.view.sort === "theme" || S.view.group !== "theme") keys.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const compact = (S.view.groupLayout || "compact") === "compact";
   return `<div class="groups ${compact ? "compact" : "rows"}">` + keys.map((k) => {
-    const g = groups.get(k), vg = g.filter((s) => s.value != null), val = vg.reduce((a, s) => a + s.value, 0), sp = vg.reduce((a, s) => a + (s.spent || 0), 0);
-    return `<div class="group" style="--cols:${Math.min(g.length, 6)}"><div class="group-head"><h2>${esc(k)}</h2><span class="meta num">${g.length} set${g.length === 1 ? "" : "s"} · ${vg.length ? `${fmt(val, { round: true })} ${delta(val, sp)}` : "no values yet"}${vg.length && vg.length < g.length ? ` <span class="src">(${vg.length} valued)</span>` : ""}</span></div><div class="grid">${g.map(card).join("")}</div></div>`;
+    const g = groups.get(k), vg = g.filter((s) => s.value != null && s.status !== "wishlist"), val = vg.reduce((a, s) => a + s.value, 0), sp = vg.reduce((a, s) => a + (s.spent || 0), 0);
+    return `<div class="group" style="--cols:${Math.min(g.length, 6)}"><div class="group-head"><h2>${esc(k)}</h2><span class="meta num">${g.length} set${g.length === 1 ? "" : "s"} · ${vg.length ? `${fmt(val, { round: true })} ${delta(val, sp)}` : g.every((s) => s.status === "wishlist") ? `${fmt(g.reduce((a, s) => a + (s.rrp || 0), 0), { round: true })} at RRP` : "no values yet"}${vg.length && vg.length < g.length ? ` <span class="src">(${vg.length} valued)</span>` : ""}</span></div><div class="grid">${g.map(card).join("")}</div></div>`;
   }).join("") + "</div>";
 }
 function wireCards() { $$("[data-id]", $("#sets")).forEach((el) => (el.onclick = () => openSet(+el.dataset.id))); }
@@ -434,7 +447,7 @@ function wireForm(root, s) {
   const addTag = (n) => {
     n = n.trim(); if (!n || current().some((x) => x.toLowerCase() === n.toLowerCase())) return;
     tin.insertAdjacentHTML("beforebegin", chip(n)); tin.value = ""; wireChips(); suggest(); showStorage();
-    if (status !== "storage" && status !== "boxed") { status = "storage"; pick.forEach((x) => x.classList.toggle("on", x.dataset.status === "storage")); }
+    if (!["storage", "boxed", "wishlist"].includes(status)) { status = "storage"; pick.forEach((x) => x.classList.toggle("on", x.dataset.status === "storage")); }
   };
   const wireChips = () => $$(".tag button", chips).forEach((b) => (b.onclick = () => { b.parentElement.remove(); suggest(); showStorage(); }));
   tin.onkeydown = (e) => {
@@ -458,27 +471,90 @@ function wireForm(root, s) {
 }
 
 /* ---------------- set detail ---------------- */
+function fmtDate(d) {
+  if (!d) return null;
+  const t = new Date(String(d).slice(0, 10));
+  return isNaN(t) ? String(d) : t.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+}
+function pctTxt(p) { return p == null || !isFinite(p) ? null : `<span class="${p >= 0 ? "good" : "bad"}">${p >= 0 ? "+" : "−"}${Math.abs(p).toFixed(1)}%</span>`; }
+
+function infoPanel(s) {
+  const i = s.info || {}, tiles = [], t = (k, v, sub = "") => v != null && v !== "" && tiles.push(`<div><div class="k">${k}</div><div class="v">${v}</div>${sub ? `<div class="sub">${sub}</div>` : ""}</div>`);
+  const vn = s.value_new, vu = s.value_used, rrp = s.rrp;
+  // pricing
+  const rr = i.rrp_regions || {};
+  t("RRP", fmt(rrp), Object.keys(rr).length ? Object.entries(rr).map(([k, v]) => `${k} ${REGION_CUR[k] || ""}${Number(v).toFixed(2)}`).join(" · ") : "");
+  t("Value new", vn != null ? fmt(vn) : null, rrp && vn ? `${pctTxt(((vn - rrp) / rrp) * 100)} on RRP` : "");
+  t("Value used", vu != null ? fmt(vu) : null, i.value_used_low && i.value_used_high ? `range ${fmt(i.value_used_low, { round: true })}–${fmt(i.value_used_high, { round: true })}` : "");
+  const rel = i.released_date ? new Date(i.released_date) : null;
+  const relYear = rel && !isNaN(rel) ? rel.getFullYear() + rel.getMonth() / 12 : s.year;
+  const now = new Date(), yrs = relYear ? now.getFullYear() + now.getMonth() / 12 - relYear : null;
+  if (rrp && vn && yrs >= 1) t("Annual growth", pctTxt((Math.pow(vn / rrp, 1 / yrs) - 1) * 100), `over ${yrs.toFixed(1)} years`);
+  if (i.growth_last_year != null) t("Last 12 months", pctTxt(i.growth_last_year));
+  if (i.forecast_2y) t("Forecast, 2 years", fmt(i.forecast_2y), vn ? pctTxt(((i.forecast_2y - vn) / vn) * 100) : "");
+  if (i.forecast_5y) t("Forecast, 5 years", fmt(i.forecast_5y), vn ? pctTxt(((i.forecast_5y - vn) / vn) * 100) : "");
+  if (s.pieces && (rrp || vn)) t("Per piece", rrp ? sym() + (rrp / s.pieces).toFixed(3) : "—", vn ? `${sym()}${(vn / s.pieces).toFixed(3)} at today's value` : "at RRP");
+  if (i.momentum) t("Market momentum", esc(i.momentum));
+  const pricing = tiles.splice(0);
+  // bricklink
+  const where = (w) => (w === "UK" || w === "US" || w === "CA" || w === "AU" ? w : w === "eu" ? "EU" : String(w || "").replace("_", " "));
+  const bl = (x, label) => x && t(`BrickLink ${label}`, fmt(x.avg), `${x.qty} ${x.kind === "sold" ? "sold" : "for sale"} · ${fmt(x.min, { round: true })}–${fmt(x.max, { round: true })} · ${where(x.where)}${x.kind === "sold" ? ", last 6 months" : ""}`);
+  bl(i.bl_new, "new"); bl(i.bl_used, "used");
+  const market = tiles.splice(0);
+  // details
+  t("Released", fmtDate(i.released_date) || s.year || null);
+  t(s.retired ? "Retired" : "Retires", fmtDate(i.retired_date) || (s.retired ? "Yes" : null));
+  t("Availability", i.availability ? esc(i.availability) : null);
+  t("Pieces", s.pieces ? fmtN(s.pieces) : null);
+  t("Minifigs", s.minifigs ?? (i.minifig_ids ? i.minifig_ids.length : null), i.minifig_ids ? esc(i.minifig_ids.slice(0, 8).join(", ")) + (i.minifig_ids.length > 8 ? "…" : "") : "");
+  t("Age", i.age_min ? `${i.age_min}+` : null);
+  if (i.dimensions_cm && i.dimensions_cm.every(Boolean)) t("Box size", i.dimensions_cm.map((x) => Number(x).toFixed(1)).join(" × ") + " cm");
+  t("Weight", i.weight_kg ? `${Number(i.weight_kg).toFixed(2)} kg` : null);
+  t("Packaging", i.packaging ? esc(i.packaging) : null);
+  t("Rating", i.rating ? `${Number(i.rating).toFixed(1)} / 5` : null, i.rating ? "Brickset" : "");
+  t("Barcodes", [i.ean && `EAN ${esc(i.ean)}`, i.upc && `UPC ${esc(i.upc)}`].filter(Boolean).join("<br>") || null);
+  const details = tiles.splice(0);
+  const links = s.links || { shops: [], refs: [] };
+  const sec = (title, arr) => (arr.length ? `<div class="info-sec"><h4>${title}</h4><div class="info-grid num">${arr.join("")}</div></div>` : "");
+  const anySource = S.settings.key_brickset_set || S.settings.key_bricklink_set || S.settings.key_brickeconomy_set || S.settings.key_rebrickable_set;
+  const needsFetch = s.set_number && anySource && !i.fetched;
+  return `<section class="info" id="info">
+    <div class="info-head"><h3>Set info</h3><span class="src">${i.fetched ? `Updated ${fmtDate(i.fetched)}` : ""}</span><div class="spacer"></div>
+      ${s.set_number && anySource ? `<button class="btn small" id="d-details">${ICON.refresh}Refresh info</button>` : ""}</div>
+    ${needsFetch ? `<p class="src" id="info-fetching">Fetching details…</p>` : !anySource && !i.fetched ? `<p class="src">Connect a data source in Settings to see release dates, regional prices, growth and more here.</p>` : ""}
+    ${sec("Pricing", pricing)}${sec("Market", market)}${sec("Details", details)}
+    ${links.shops.length ? `<div class="info-sec"><h4>Where to buy</h4><div class="linkrow">${links.shops.map((l) => `<a class="btn small" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.name)} ${ICON.ext}</a>`).join("")}</div>
+      <h4 style="margin-top:12px">More about this set</h4><div class="linkrow">${links.refs.map((l) => `<a class="btn small ghost" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.name)} ${ICON.ext}</a>`).join("")}</div></div>` : ""}
+  </section>`;
+}
+
 async function openSet(id) {
   const s = S.sets.find((x) => x.id === id);
   if (!s) return;
-  const m = modal(`<div class="modal-head"><h2>${esc(s.title)}</h2><button class="x">${ICON.x}</button></div>
+  const wish = s.status === "wishlist";
+  const m = modal(`<div class="modal-head"><h2>${esc(s.title)}</h2>${wish ? `<button class="btn primary small" id="d-bought">${ICON.plus}I bought it</button>` : ""}<button class="x">${ICON.x}</button></div>
     <div class="modal-body"><div class="detail">
       <div><div class="bigimg">${imgTag(s)}</div>
-        <div class="kv num">
+        <div class="kv num">${wish ? `
+          <div><div class="k">RRP</div><div class="v">${fmt(s.rrp)}</div></div>
+          <div><div class="k">Now (new)</div><div class="v">${fmt(s.value)}</div></div>
+          <div><div class="k">BrickLink from</div><div class="v">${fmt(bestNew(s))}</div></div>
+          <div><div class="k">Per piece</div><div class="v">${s.pieces && s.rrp ? sym() + (s.rrp / s.pieces).toFixed(3) : "—"}</div></div>` : `
           <div><div class="k">${s.paid != null ? "Paid" : "RRP"}</div><div class="v">${fmt(s.spent)}</div></div>
           <div><div class="k">Worth now</div><div class="v">${fmt(s.value)}</div></div>
           <div><div class="k">Gain</div><div class="v">${delta(s.value, s.spent) || "—"}</div></div>
-          <div><div class="k">Per piece</div><div class="v">${s.pieces && s.spent ? sym() + (s.spent / s.pieces).toFixed(3) : "—"}</div></div>
+          <div><div class="k">Per piece</div><div class="v">${s.pieces && s.spent ? sym() + (s.spent / s.pieces).toFixed(3) : "—"}</div></div>`}
         </div>
         <div class="chart" id="hist"><div class="k">Value history</div><div class="src">Loading…</div></div>
         <p class="src" style="margin-top:8px">${s.value_updated ? `Value from ${esc(s.value_source || "")} · ${esc(s.value_updated.slice(0, 10))}` : "No value yet"}<br>
-        ${s.value_override != null ? "Fixed value is on. " : ""}${s.status === "boxed" ? "Sealed, so valued at the new price." : S.settings.opened_value_basis === "new" ? "Valued at the new price." : "Opened, so valued at the used price."}</p>
+        ${s.value_override != null ? "Fixed value is on. " : ""}${s.status === "boxed" || wish ? "Valued at the new (sealed) price." : S.settings.opened_value_basis === "new" ? "Valued at the new price." : "Opened, so valued at the used price."}
+        ${s.acquired && !wish ? `<br>In the collection since ${fmtDate(s.acquired)}` : ""}</p>
       </div>
       <div>${setForm(s)}</div>
-    </div></div>
+    </div>${infoPanel(s)}</div>
     <div class="modal-foot"><button class="btn danger ghost" id="d-del">Delete</button>
       <button class="btn" id="d-refresh">${ICON.refresh}Update value</button><div class="spacer"></div>
-      <button class="btn x">Cancel</button><button class="btn primary" id="d-save">Save</button></div>`);
+      <button class="btn x">Cancel</button><button class="btn primary" id="d-save">Save</button></div>`, "wide");
   const getVals = wireForm(m, s);
   $$(".x", m).forEach((b) => (b.onclick = closeModal));
   $("#d-save").onclick = async () => {
@@ -495,10 +571,82 @@ async function openSet(id) {
     toast(r.status.errors?.[0] || r.status.message || "Updated");
     await reload(); openSet(id);
   };
+  if ($("#d-bought")) $("#d-bought").onclick = () => openBought(s);
+  const wireInfo = () => { const b = $("#d-details"); if (b) b.onclick = () => refreshInfo(b); };
+  const refreshInfo = async (btn) => {
+    if (btn) btn.disabled = true;
+    try {
+      const r = await api(`/sets/${id}/details`, { method: "POST" });
+      const idx = S.sets.findIndex((x) => x.id === id); if (idx >= 0) S.sets[idx] = r.set;
+      if (!$("#info")) return;
+      if (!r.set.info?.fetched) r.set.info = { ...(r.set.info || {}), fetched: new Date().toISOString().slice(0, 10) };
+      $("#info").outerHTML = infoPanel(r.set); wireInfo();
+      const errs = Object.entries(r.errors || {}).map(([k, v]) => `${k}: ${v}`);
+      if (errs.length) toast(errs[0]);
+    } catch (e) {
+      const el = $("#info-fetching"); if (el) el.textContent = `Couldn't fetch details: ${e.message}`; else toast(e.message);
+      if (btn) btn.disabled = false;
+    }
+  };
+  wireInfo();
+  if ($("#info-fetching")) refreshInfo();
   api(`/sets/${id}/history`).then((h) => {
     const el = $("#hist"); if (!el) return;
-    const pts = h.map((x) => (s.status === "boxed" ? x.value_new ?? x.value_used : x.value_used ?? x.value_new)).filter((x) => x != null);
+    const pts = h.map((x) => (s.status === "boxed" || wish ? x.value_new ?? x.value_used : x.value_used ?? x.value_new)).filter((x) => x != null);
     el.innerHTML = `<div class="k">Value history</div>${pts.length > 1 ? sparkline(pts).replace('class="spark"', "") + `<div class="src">${esc(h[0].date)} → ${esc(h[h.length - 1].date)}</div>` : '<div class="src">Builds up as values update each day.</div>'}`;
+  });
+}
+
+function openBought(s) {
+  let status = "boxed";
+  const m = modal(`<div class="modal-head"><h2>Bought ${esc(s.title)}</h2><button class="x">${ICON.x}</button></div>
+    <div class="modal-body"><div class="form">
+      <p class="src" style="grid-column:span 6;margin:0">It moves into your collection and starts counting towards your totals.</p>
+      <div class="status-pick four">${OWNED.map((k) => `<button type="button" class="${k} ${k === status ? "on" : ""}" data-status="${k}">${STATUS[k].label}<span>${STATUS[k].hint}</span></button>`).join("")}</div>
+      <div class="field"><label>What you paid (${sym()})</label><input id="b-paid" type="number" step="0.01" value="${s.rrp ?? ""}"><span class="hint">Leave it as the RRP if that's what you paid.</span></div>
+      <div class="field"><label>Date bought</label><input id="b-date" type="date" value="${new Date().toISOString().slice(0, 10)}"></div>
+    </div></div>
+    <div class="modal-foot"><div class="spacer"></div><button class="btn x">Cancel</button><button class="btn primary" id="b-go">Move to collection</button></div>`, "narrow");
+  $$(".x", m).forEach((b) => (b.onclick = () => openSet(s.id)));
+  $$("[data-status]", m).forEach((b) => (b.onclick = () => { status = b.dataset.status; $$("[data-status]", m).forEach((x) => x.classList.toggle("on", x === b)); }));
+  $("#b-go").onclick = async () => {
+    const paidV = $("#b-paid").value, paid = paidV === "" ? null : Number(paidV);
+    const body = { status, acquired: $("#b-date").value, paid: paid != null && s.rrp != null && Math.abs(paid - s.rrp) < 0.005 ? null : paid };
+    try { await api(`/sets/${s.id}`, { method: "PUT", body }); closeModal(); toast(`${s.title} is now in your collection`); S.view.status = "all"; saveView(); reload(); } catch (e) { toast(e.message); }
+  };
+}
+
+/* ---------------- share wishlist ---------------- */
+async function openShare() {
+  const sh = await api("/share");
+  const url = sh.enabled ? `${location.origin}/share/${sh.token}` : "";
+  const m = modal(`<div class="modal-head"><h2>Share your wishlist</h2><button class="x">${ICON.x}</button></div>
+    <div class="modal-body"><div class="form">
+      <div class="field s6"><label>Title</label><input id="sh-title" value="${esc(sh.title)}"></div>
+      <div class="field s6"><label class="check"><input type="checkbox" id="sh-notes" ${sh.show_notes ? "checked" : ""}> Show each set's notes on the shared page</label></div>
+      <div class="section-title">Save as PDF</div>
+      <p class="src" style="grid-column:span 6;margin:0">Opens a printable version. Choose <b>Save as PDF</b> in the print dialog. It shows each set with its picture, RRP, the lowest recent BrickLink price and links to shops.</p>
+      <div class="field s6" style="flex-direction:row"><a class="btn" href="/api/wishlist/print" target="_blank" rel="noopener">Open printable wishlist</a></div>
+      <div class="section-title">Shareable link</div>
+      ${sh.enabled ? `
+        <div class="field s6"><div class="keyrow"><input id="sh-url" readonly value="${esc(url)}"><button class="btn small" id="sh-copy" type="button">Copy</button><a class="btn small" href="${esc(url)}" target="_blank" rel="noopener">Open</a></div>
+          <span class="hint">Anyone with this link can see your wishlist (no password needed), but nothing else in LegoTracker. It only works where your server can be reached, so on your home network unless you expose LegoTracker (for example through Tailscale Funnel or a reverse proxy).</span></div>
+        <div class="field s6" style="flex-direction:row;gap:8px"><button class="btn small" id="sh-regen" type="button">New link</button><button class="btn small danger" id="sh-off" type="button">Turn off sharing</button>
+          <span class="hint" style="align-self:center">A new link stops the old one working.</span></div>` : `
+        <p class="src" style="grid-column:span 6;margin:0">Make a private link you can send to people, so they can see your wishlist without logging in. You can turn it off or change it at any time.</p>
+        <div class="field s6" style="flex-direction:row"><button class="btn primary" id="sh-on" type="button">${ICON.share}Create link</button></div>`}
+    </div></div>
+    <div class="modal-foot"><div class="spacer"></div><button class="btn x">Close</button><button class="btn primary" id="sh-save">Save</button></div>`, "narrow");
+  $$(".x", m).forEach((b) => (b.onclick = closeModal));
+  const body = (action) => ({ action, title: $("#sh-title").value, show_notes: $("#sh-notes").checked });
+  const act = async (action, msg) => { await api("/share", { method: "POST", body: body(action) }); toast(msg); openShare(); };
+  $("#sh-save").onclick = async () => { await api("/share", { method: "POST", body: body(null) }); toast("Saved"); closeModal(); };
+  $("#sh-on") && ($("#sh-on").onclick = () => act("enable", "Link created"));
+  $("#sh-regen") && ($("#sh-regen").onclick = () => confirm("Make a new link? The old one will stop working.") && act("regenerate", "New link created"));
+  $("#sh-off") && ($("#sh-off").onclick = () => confirm("Turn off sharing? The link will stop working.") && act("disable", "Sharing turned off"));
+  $("#sh-copy") && ($("#sh-copy").onclick = async () => {
+    try { await navigator.clipboard.writeText(url); } catch { $("#sh-url").select(); document.execCommand("copy"); }
+    toast("Link copied");
   });
 }
 
@@ -544,7 +692,12 @@ function openAdd() {
   $("#lk-save").onclick = async () => {
     const v = getVals();
     if (!v.title) return toast("A title is needed");
-    try { await api("/sets", { method: "POST", body: v }); closeModal(); toast(`Added ${v.title}`); await reload(); } catch (e) { toast(e.message); }
+    try {
+      const added = await api("/sets", { method: "POST", body: v });
+      closeModal(); await reload();
+      if (added.value == null && S.settings.value_source_active) { toast(`Added ${v.title}. Fetching its value…`); setTimeout(() => pollRefresh(), 600); }
+      else toast(`Added ${v.title}`);
+    } catch (e) { toast(e.message); }
   };
 }
 
@@ -630,7 +783,7 @@ async function openSettings(tab = "general") {
     $("#newtag").onsubmit = async (e) => { e.preventDefault(); const n = $("input", e.target).value.trim(); if (!n) return; await api("/tags", { method: "POST", body: { name: n } }); await reload(); openSettings("tags"); };
   }
   if (tab === "data") {
-    $("#s-csv").onchange = async (e) => { const fd = new FormData(); fd.append("file", e.target.files[0]); try { const r = await api(`/import/csv?update=${$("#s-csv-update").checked ? 1 : 0}`, { method: "POST", body: fd }); toast([`Added ${r.added}`, r.updated && `updated ${r.updated}`, r.skipped && `skipped ${r.skipped} already in the collection`].filter(Boolean).join(", ")); closeModal(); reload(); } catch (err) { toast(err.message); } };
+    $("#s-csv").onchange = async (e) => { const fd = new FormData(); fd.append("file", e.target.files[0]); try { const r = await api(`/import/csv?update=${$("#s-csv-update").checked ? 1 : 0}`, { method: "POST", body: fd }); toast([`Added ${r.added}`, r.updated && `updated ${r.updated}`, r.skipped && `skipped ${r.skipped} already in the collection`, r.fetching_values && `fetching values for ${r.fetching_values}`].filter(Boolean).join(", ")); closeModal(); await reload(); if (r.fetching_values) setTimeout(() => pollRefresh(), 600); } catch (err) { toast(err.message); } };
     $("#s-restore").onchange = async (e) => { if (!confirm("Replace the whole collection with this backup?")) return; const fd = new FormData(); fd.append("file", e.target.files[0]); try { const r = await api("/restore", { method: "POST", body: fd }); toast(`Restored ${r.sets} sets`); closeModal(); S.settings = await api("/settings"); reload(); } catch (err) { toast(err.message); } };
     const nc = $("#s-nuke-confirm"), nb = $("#s-nuke");
     nc.oninput = () => (nb.disabled = nc.value.trim() !== "RESET");

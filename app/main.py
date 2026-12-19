@@ -2,6 +2,7 @@ import asyncio
 import csv
 import hashlib
 import hmac
+import html
 import io
 import json
 import logging
@@ -21,7 +22,8 @@ from . import db, providers
 log = logging.getLogger("legotracker")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
-STATUSES = ["boxed", "unboxed", "displayed", "storage"]
+OWNED = ["boxed", "unboxed", "displayed", "storage"]
+STATUSES = OWNED + ["wishlist"]
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 
 
@@ -254,7 +256,7 @@ def effective_value(s, basis=None):
     if s.get("value_override") is not None:
         return s["value_override"]
     basis = basis or db.get_setting("opened_value_basis", "used")
-    if s["status"] == "boxed" or basis == "new":
+    if s["status"] in ("boxed", "wishlist") or basis == "new":
         return s.get("value_new") if s.get("value_new") is not None else s.get("value_used")
     return s.get("value_used") if s.get("value_used") is not None else s.get("value_new")
 
@@ -266,12 +268,56 @@ def decorate(rows):
     ):
         tagmap.setdefault(r["set_id"], []).append({"id": r["id"], "name": r["name"], "color": r["color"]})
     basis = db.get_setting("opened_value_basis", "used")
+    region = db.get_setting("region", "UK")
     for s in rows:
         s["tags"] = tagmap.get(s["id"], [])
         s["spent"] = s["paid"] if s["paid"] is not None else (s["rrp"] or 0)
         s["value"] = effective_value(s, basis)
         s["retired"] = None if s["retired"] is None else bool(s["retired"])
+        try:
+            s["info"] = json.loads(s.get("info") or "{}")
+        except (TypeError, ValueError):
+            s["info"] = {}
+        s["owned"] = s["status"] in OWNED
+        s["links"] = set_links(s["set_number"], s["info"], region)
     return rows
+
+
+SHOPS = {
+    "UK": [("LEGO", "https://www.lego.com/en-gb/search?q={n}"), ("Amazon", "https://www.amazon.co.uk/s?k=LEGO+{n}"),
+           ("Argos", "https://www.argos.co.uk/search/lego-{n}/"), ("Smyths", "https://www.smythstoys.com/uk/en-gb/search/?text={n}"),
+           ("eBay", "https://www.ebay.co.uk/sch/i.html?_nkw=LEGO+{n}")],
+    "US": [("LEGO", "https://www.lego.com/en-us/search?q={n}"), ("Amazon", "https://www.amazon.com/s?k=LEGO+{n}"),
+           ("Target", "https://www.target.com/s?searchTerm=LEGO+{n}"), ("Walmart", "https://www.walmart.com/search?q=LEGO+{n}"),
+           ("eBay", "https://www.ebay.com/sch/i.html?_nkw=LEGO+{n}")],
+    "CA": [("LEGO", "https://www.lego.com/en-ca/search?q={n}"), ("Amazon", "https://www.amazon.ca/s?k=LEGO+{n}"),
+           ("eBay", "https://www.ebay.ca/sch/i.html?_nkw=LEGO+{n}")],
+    "EU": [("LEGO", "https://www.lego.com/de-de/search?q={n}"), ("Amazon", "https://www.amazon.de/s?k=LEGO+{n}"),
+           ("eBay", "https://www.ebay.de/sch/i.html?_nkw=LEGO+{n}")],
+    "AU": [("LEGO", "https://www.lego.com/en-au/search?q={n}"), ("Amazon", "https://www.amazon.com.au/s?k=LEGO+{n}"),
+           ("eBay", "https://www.ebay.com.au/sch/i.html?_nkw=LEGO+{n}")],
+}
+
+
+def set_links(num, info=None, region=None):
+    """Where to buy and where to read more, for a set number."""
+    if not num:
+        return {"shops": [], "refs": []}
+    region = region or db.get_setting("region", "UK")
+    full = providers.full_number(num)
+    info = info or {}
+    shops = [{"name": n, "url": u.format(n=num)} for n, u in SHOPS.get(region, SHOPS["UK"])]
+    shops.append({"name": "BrickLink", "url": f"https://www.bricklink.com/v2/catalog/catalogitem.page?S={full}#T=P"})
+    refs = [
+        {"name": "BrickEconomy", "url": f"https://www.brickeconomy.com/search?query={full}"},
+        {"name": "Brickset", "url": info.get("brickset_url") or f"https://brickset.com/sets/{full}"},
+        {"name": "Rebrickable", "url": info.get("rebrickable_url") or f"https://rebrickable.com/sets/{full}/"},
+    ]
+    return {"shops": shops, "refs": refs}
+
+
+def owned_sets():
+    return [s for s in decorate(db.q("SELECT * FROM sets")) if s["owned"]]
 
 
 def get_set(sid):
@@ -289,6 +335,7 @@ def list_sets():
 EDITABLE = [
     "set_number", "title", "theme", "subtheme", "pieces", "minifigs", "rrp", "paid",
     "value_new", "value_used", "value_override", "year", "retired", "status", "bags", "notes", "image_url",
+    "acquired",
 ]
 
 
@@ -306,6 +353,8 @@ def clean(body):
             v = None if v in ("", None) else (1 if v in (True, 1, "1", "true", "yes", "Yes") else 0)
         elif k == "status":
             v = v if v in STATUSES else "displayed"
+        elif k == "acquired":
+            v = (v or "").strip()[:10] or None
         elif k == "set_number":
             v = providers.short_number(v)
         else:
@@ -330,9 +379,15 @@ def set_tags(sid, tags):
 
 def insert_set(data, tags=None):
     src = data.get("value_source") if data.get("value_source") in ("import", "brickeconomy", "bricklink", "manual") else None
+    info = data.get("info") if isinstance(data.get("info"), dict) else None
     data = clean(data)
     data.setdefault("status", "displayed")
     data["added"] = datetime.now().isoformat(timespec="seconds")
+    if data["status"] in OWNED and not data.get("acquired"):
+        data["acquired"] = date.today().isoformat()
+    if info:
+        info["fetched"] = date.today().isoformat()
+        data["info"] = json.dumps(info)
     if data.get("value_new") is not None or data.get("value_used") is not None:
         data["value_updated"] = data["added"]
         data["value_source"] = src or value_provider() or "manual"
@@ -353,6 +408,7 @@ async def create_set(request: Request):
     if not body.get("set_number") and not body.get("title"):
         raise HTTPException(400, "Set number or title needed")
     sid = insert_set(body, body.get("tags"))
+    fetch_missing_soon([sid])
     if body.get("value_new") is not None or body.get("value_used") is not None:
         record_history(sid, money(body.get("value_new")), money(body.get("value_used")))
     return get_set(sid)
@@ -360,9 +416,11 @@ async def create_set(request: Request):
 
 @app.put("/api/sets/{sid}")
 async def update_set(sid: int, request: Request):
-    get_set(sid)
+    before = get_set(sid)
     body = await request.json()
     data = clean(body)
+    if before["status"] == "wishlist" and data.get("status") in OWNED and not data.get("acquired"):
+        data["acquired"] = date.today().isoformat()
     if data:
         with db.tx() as c:
             c.execute(
@@ -404,7 +462,7 @@ def record_history(sid, vnew, vused):
 
 
 def snapshot_collection():
-    sets = decorate(db.q("SELECT * FROM sets"))
+    sets = owned_sets()
     total_v = sum(s["value"] or 0 for s in sets)
     total_s = sum(s["spent"] or 0 for s in sets)
     with db.tx() as c:
@@ -417,6 +475,27 @@ def snapshot_collection():
 
 
 refresh_state = {"running": False, "done": 0, "total": 0, "message": "", "errors": []}
+_pending_missing: set[int] = set()
+
+
+def missing_value_ids(ids=None):
+    rows = db.q("SELECT id FROM sets WHERE set_number != '' AND value_new IS NULL AND value_used IS NULL "
+                "AND value_override IS NULL")
+    out = [r["id"] for r in rows]
+    return out if ids is None else [i for i in out if i in ids]
+
+
+def fetch_missing_soon(ids=None):
+    """Fetch values in the background for sets that have none (new adds, imports). Queues if a run is going."""
+    if not value_provider():
+        return
+    todo = missing_value_ids(ids)
+    if not todo:
+        return
+    if refresh_state["running"]:
+        _pending_missing.update(todo)
+        return
+    asyncio.get_event_loop().create_task(refresh_values(todo))
 
 
 async def refresh_values(ids=None):
@@ -446,6 +525,8 @@ async def refresh_values(ids=None):
                     res = await fetch(client, key, r["set_number"], region)
                     if res:
                         now = datetime.now().isoformat(timespec="seconds")
+                        if res.get("info"):
+                            merge_set_info(r["id"], res["info"])
                         with db.tx() as c:
                             c.execute(
                                 "UPDATE sets SET value_new=?, value_used=?, value_updated=?, value_source=?, "
@@ -471,6 +552,49 @@ async def refresh_values(ids=None):
     finally:
         snapshot_collection()
         refresh_state["running"] = False
+        if _pending_missing:
+            nxt = list(_pending_missing)
+            _pending_missing.clear()
+            fetch_missing_soon(nxt)
+
+
+def merge_set_info(sid, new_info):
+    cur = db.q1("SELECT info FROM sets WHERE id=?", (sid,)) or {}
+    try:
+        base = json.loads(cur.get("info") or "{}")
+    except (TypeError, ValueError):
+        base = {}
+    merged = providers.merge_info(base, new_info)
+    merged["fetched"] = date.today().isoformat()
+    with db.tx() as c:
+        c.execute("UPDATE sets SET info=? WHERE id=?", (json.dumps(merged), sid))
+
+
+@app.post("/api/sets/{sid}/details")
+async def fetch_details(sid: int):
+    """Look the set up again: refresh its info panel, and fill in catalogue fields that are empty."""
+    s = get_set(sid)
+    if not s["set_number"]:
+        raise HTTPException(400, "This set has no set number")
+    keys = api_keys()
+    if not any(keys.values()):
+        raise HTTPException(400, "No data sources set up")
+    res = await providers.lookup(s["set_number"], keys, db.get_setting("region", "UK"))
+    merge_set_info(sid, res.get("info") or {})
+    fill = {}
+    for k in ("title", "theme", "subtheme", "pieces", "minifigs", "year", "rrp", "image_url"):
+        if s.get(k) in (None, "", 0) and res.get(k) not in (None, ""):
+            fill[k] = res[k]
+    if s["retired"] is None and res.get("retired") is not None:
+        fill["retired"] = int(res["retired"])
+    if res.get("value_new") is not None or res.get("value_used") is not None:
+        fill.update(value_new=res.get("value_new"), value_used=res.get("value_used"),
+                    value_source=res.get("value_source"), value_updated=datetime.now().isoformat(timespec="seconds"))
+        record_history(sid, res.get("value_new"), res.get("value_used"))
+    if fill:
+        with db.tx() as c:
+            c.execute(f"UPDATE sets SET {','.join(f'{k}=?' for k in fill)} WHERE id=?", [*fill.values(), sid])
+    return {"set": get_set(sid), "errors": res.get("errors", {}), "sources": res.get("sources", [])}
 
 
 @app.post("/api/sets/{sid}/refresh")
@@ -519,9 +643,14 @@ async def _start():
 # ------------------------------------------------------------------ stats
 @app.get("/api/stats")
 def stats():
-    sets = decorate(db.q("SELECT * FROM sets"))
+    allsets = decorate(db.q("SELECT * FROM sets"))
+    sets = [s for s in allsets if s["owned"]]
+    wish = [s for s in allsets if not s["owned"]]
     hist = db.q("SELECT * FROM collection_history ORDER BY date")
     return {
+        "wishlist": len(wish),
+        "wishlist_rrp": round(sum(s["rrp"] or 0 for s in wish), 2),
+        "wishlist_value": round(sum(s["value"] or 0 for s in wish), 2),
         "sets": len(sets),
         "pieces": sum(s["pieces"] or 0 for s in sets),
         "spent": round(sum(s["spent"] or 0 for s in sets), 2),
@@ -643,7 +772,8 @@ async def import_csv(file: UploadFile, request: Request):
         if box:
             tags.append(box if not box.isdigit() else f"Box {box}")
         status = get("status").lower()
-        status = {"in storage": "storage", "stored": "storage", "sealed": "boxed", "new": "boxed"}.get(status, status)
+        status = {"in storage": "storage", "stored": "storage", "sealed": "boxed", "new": "boxed",
+                  "wanted": "wishlist", "wish list": "wishlist", "want": "wishlist"}.get(status, status)
         retired = get("retired").lower()
         data = {
             "set_number": num,
@@ -693,7 +823,10 @@ async def import_csv(file: UploadFile, request: Request):
         existing[num] = {"id": sid, "set_number": num, "value_source": "import" if value is not None else None}
         added += 1
     snapshot_collection()
-    return {"added": added, "skipped": skipped, "updated": updated}
+    fetch_missing_soon()
+    missing = len(missing_value_ids())
+    return {"added": added, "skipped": skipped, "updated": updated,
+            "fetching_values": missing if value_provider() else 0}
 
 
 EXPORT_COLS = [
@@ -701,7 +834,7 @@ EXPORT_COLS = [
     ("Pieces", "pieces"), ("Minifigs", "minifigs"), ("RRP", "rrp"), ("Paid", "paid"), ("Spent", "spent"),
     ("Value", "value"), ("Value New", "value_new"), ("Value Used", "value_used"),
     ("Value Override", "value_override"), ("Released", "year"), ("Retired?", "retired"),
-    ("Status", "status"), ("Tags", "tags"), ("# Bags", "bags"), ("Notes", "notes"),
+    ("Status", "status"), ("Acquired", "acquired"), ("Tags", "tags"), ("# Bags", "bags"), ("Notes", "notes"),
 ]
 
 
@@ -800,6 +933,10 @@ _img_locks: dict[str, asyncio.Lock] = {}
 
 @app.get("/api/image/{sid}")
 async def image(sid: int):
+    return await serve_image(sid)
+
+
+async def serve_image(sid: int):
     s = db.q1("SELECT set_number, image_url FROM sets WHERE id=?", (sid,))
     if not s:
         raise HTTPException(404)
@@ -831,6 +968,155 @@ async def image(sid: int):
                     continue
         open(miss, "w").close()
     raise HTTPException(404)
+
+
+# ------------------------------------------------------------- wishlist share
+def share_state():
+    tok = db.get_setting("share_token", "")
+    return {"enabled": bool(tok), "token": tok,
+            "title": db.get_setting("share_title", "") or f"{db.get_setting('collection_name', 'My LEGO')} wishlist",
+            "show_notes": db.get_setting("share_show_notes", "0") == "1"}
+
+
+@app.get("/api/share")
+def get_share():
+    return share_state()
+
+
+@app.post("/api/share")
+async def set_share(request: Request):
+    body = await request.json()
+    action = body.get("action")
+    if action in ("enable", "regenerate"):
+        if action == "regenerate" or not db.get_setting("share_token"):
+            db.set_setting("share_token", secrets.token_urlsafe(12))
+    elif action == "disable":
+        db.set_setting("share_token", None)
+    if "title" in body:
+        db.set_setting("share_title", (body.get("title") or "").strip()[:120])
+    if "show_notes" in body:
+        db.set_setting("share_show_notes", "1" if body["show_notes"] else "0")
+    return share_state()
+
+
+def _check_token(token):
+    tok = db.get_setting("share_token", "")
+    if not tok or not hmac.compare_digest(token, tok):
+        raise HTTPException(404, "This wishlist link isn't active")
+
+
+@app.get("/share/{token}/img/{sid}")
+async def share_image(token: str, sid: int):
+    _check_token(token)
+    if not db.q1("SELECT id FROM sets WHERE id=? AND status='wishlist'", (sid,)):
+        raise HTTPException(404)
+    return await serve_image(sid)
+
+
+@app.get("/share/{token}")
+def share_page(token: str, request: Request):
+    _check_token(token)
+    return Response(render_wishlist(f"/share/{token}/img/", request.query_params.get("print") == "1"),
+                    media_type="text/html", headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
+
+
+@app.get("/api/wishlist/print")
+def wishlist_print(request: Request):
+    """The same page for the owner (behind the app password), for saving as PDF without a public link."""
+    return Response(render_wishlist("/api/image/", request.query_params.get("print", "1") == "1"),
+                    media_type="text/html", headers={"Cache-Control": "no-store"})
+
+
+def render_wishlist(img_base: str, auto_print: bool) -> str:
+    st = share_state()
+    region = db.get_setting("region", "UK")
+    cur = providers.REGIONS.get(region, providers.REGIONS["UK"])[1]
+    e = lambda v: html.escape(str(v if v is not None else ""))
+
+    def m(v):
+        if v is None:
+            return "—"
+        v = float(v)
+        return f"{cur}{v:,.0f}" if v >= 1000 else f"{cur}{v:,.2f}"
+
+    sets = [s for s in decorate(db.q("SELECT * FROM sets WHERE status='wishlist'"))]
+    sets.sort(key=lambda s: ((s["theme"] or "~").lower(), s["title"].lower()))
+    total_rrp = sum(s["rrp"] or 0 for s in sets)
+    cards = []
+    for s in sets:
+        i = s["info"] or {}
+        bl_new = i.get("bl_new") or {}
+        prices = [f'<div><span>RRP</span><b>{m(s["rrp"])}</b></div>']
+        if bl_new.get("min"):
+            prices.append(f'<div><span>BrickLink from</span><b>{m(bl_new["min"])}</b></div>')
+        if s["value_new"] and not bl_new.get("min"):
+            prices.append(f'<div><span>Typical price now</span><b>{m(s["value_new"])}</b></div>')
+        meta = " · ".join(x for x in [
+            e(s["theme"]) + (f" › {e(s['subtheme'])}" if s["subtheme"] else ""),
+            f"{s['pieces']:,} pieces" if s["pieces"] else "",
+            f"ages {e(i['age_min'])}+" if i.get("age_min") else "",
+        ] if x)
+        tip = ""
+        if s["retired"]:
+            tip = '<p class="tip">Retired, so it\'s no longer sold by LEGO. Try BrickLink or eBay.</p>'
+        notes = f'<p class="notes">{e(s["notes"])}</p>' if st["show_notes"] and s["notes"] else ""
+        shops = "".join(f'<a href="{e(l["url"])}" target="_blank" rel="noopener">{e(l["name"])}</a>' for l in s["links"]["shops"])
+        ean = f'<span class="ean">EAN {e(i["ean"])}</span>' if i.get("ean") else ""
+        cards.append(f'''<article>
+  <div class="img"><img src="{img_base}{s["id"]}" alt="" loading="lazy" onerror="this.parentNode.classList.add('noimg');this.remove()"><span>{e(s["set_number"])}</span></div>
+  <div class="body">
+    <div class="num">#{e(s["set_number"])}{" · " + e(s["year"]) if s["year"] else ""}{' <em>Retired</em>' if s["retired"] else ""}</div>
+    <h2>{e(s["title"])}</h2>
+    <div class="meta">{meta}</div>
+    <div class="prices">{"".join(prices)}</div>{tip}{notes}
+    <div class="shops"><span>Buy from</span>{shops}</div>{ean}
+  </div>
+</article>''')
+    body = "".join(cards) or '<p class="empty">Nothing on the wishlist right now.</p>'
+    today = date.today().strftime("%-d %B %Y")
+    return f'''<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>{e(st["title"])}</title><link rel="icon" href="/static/icon.svg">
+<style>
+:root{{--bg:#f4f2ee;--panel:#fff;--line:#e4e1da;--text:#1d1f24;--muted:#6d6f76;--accent:#e3242b;--wish:#db2777}}
+*{{box-sizing:border-box}} body{{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}}
+header{{max-width:1100px;margin:0 auto;padding:34px 20px 10px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}}
+header img{{width:44px}} header h1{{margin:0;font-size:28px;letter-spacing:-.02em}} header p{{margin:2px 0 0;color:var(--muted)}}
+.actions{{margin-left:auto;display:flex;gap:8px}}
+.actions button{{font:inherit;font-weight:600;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);cursor:pointer}}
+.actions button.p{{background:var(--accent);color:#fff;border-color:var(--accent)}}
+main{{max-width:1100px;margin:0 auto;padding:10px 20px 40px;display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}}
+article{{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden;display:flex;flex-direction:column;break-inside:avoid}}
+.img{{aspect-ratio:4/3;background:#fff;display:flex;align-items:center;justify-content:center;position:relative}}
+.img img{{width:100%;height:100%;object-fit:contain;padding:14px}} .img span{{display:none}}
+.img.noimg{{background:linear-gradient(135deg,#fdf2f8,#fce7f3)}} .img.noimg span{{display:block;font-size:26px;font-weight:800;color:var(--wish)}}
+.body{{padding:14px 16px 16px;display:flex;flex-direction:column;gap:6px;flex:1}}
+.num{{color:var(--muted);font-size:13px;font-weight:600}} .num em{{font-style:normal;background:#1d1f24;color:#ffcf00;border-radius:5px;padding:1px 6px;font-size:11px;margin-left:4px}}
+h2{{margin:0;font-size:19px;letter-spacing:-.01em}} .meta{{color:var(--muted);font-size:13.5px}}
+.prices{{display:flex;gap:18px;margin-top:4px}} .prices span{{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:650}}
+.prices b{{font-size:18px;font-variant-numeric:tabular-nums}}
+.tip{{margin:2px 0 0;font-size:12.5px;color:var(--muted)}} .notes{{margin:2px 0 0;font-size:13.5px;background:#fdf2f8;border-radius:8px;padding:6px 9px}}
+.shops{{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:auto;padding-top:8px}}
+.shops span{{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:650;margin-right:2px}}
+.shops a{{font-size:13px;font-weight:600;text-decoration:none;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:4px 9px}}
+.shops a:hover{{border-color:var(--wish);color:var(--wish)}}
+.ean{{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}}
+.empty{{color:var(--muted)}} footer{{text-align:center;color:var(--muted);font-size:12px;padding:0 0 30px}}
+@media print {{
+  body{{background:#fff;font-size:12px}} .actions{{display:none}} header{{padding:0 0 12px}}
+  main{{padding:0;grid-template-columns:1fr 1fr;gap:10px}} article{{border-color:#ccc}} .img{{aspect-ratio:16/9}}
+  .shops a{{border:0;padding:0 6px 0 0;color:#1d4ed8;text-decoration:underline}} h2{{font-size:16px}}
+  @page{{margin:14mm}}
+}}
+</style></head><body>
+<header><img src="/static/icon.svg" alt=""><div><h1>{e(st["title"])}</h1>
+<p>{len(sets)} set{"" if len(sets) == 1 else "s"} · {m(total_rrp)} at RRP · updated {today}</p></div>
+<div class="actions"><button onclick="navigator.clipboard&&navigator.clipboard.writeText(location.href.split('?')[0]).then(()=>this.textContent='Link copied')">Copy link</button>
+<button class="p" onclick="window.print()">Save as PDF</button></div></header>
+<main>{body}</main>
+<footer>Prices are a guide. RRP is LEGO's retail price; "BrickLink from" is the lowest recent price for a new, sealed copy on BrickLink.</footer>
+{"<script>window.addEventListener('load',()=>setTimeout(()=>window.print(),600))</script>" if auto_print else ""}
+</body></html>'''
 
 
 # ---------------------------------------------------------------- frontend

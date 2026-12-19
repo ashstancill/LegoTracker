@@ -72,6 +72,25 @@ async def brickeconomy(client: httpx.AsyncClient, key: str, num: str, region: st
         return None
     retired = d.get("retired")
     year = d.get("year")
+    mm = d.get("market_momentum") or {}
+    info = {
+        "released_date": d.get("released_date"),
+        "retired_date": d.get("retired_date"),
+        "availability": d.get("availability"),
+        "rrp_regions": {k: _num(d.get(f"retail_price_{k.lower()}")) for k in ("US", "UK", "CA", "EU", "AU")
+                        if _num(d.get(f"retail_price_{k.lower()}"))},
+        "ean": d.get("ean"),
+        "upc": d.get("upc"),
+        "minifig_ids": d.get("minifigs") or None,
+        "value_used_low": _num(d.get("current_value_used_low")),
+        "value_used_high": _num(d.get("current_value_used_high")),
+        "forecast_2y": _num(d.get("forecast_value_new_2_years")),
+        "forecast_5y": _num(d.get("forecast_value_new_5_years")),
+        "growth_last_year": _num(d.get("rolling_growth_lastyear") if d.get("rolling_growth_lastyear") is not None
+                                 else d.get("rolling_growth_12months")),
+        "momentum": (mm.get("reading") or mm.get("stage")) if isinstance(mm, dict) else None,
+        "value_currency": d.get("currency"),
+    }
     return {
         "title": d.get("name"),
         "theme": d.get("theme"),
@@ -83,6 +102,7 @@ async def brickeconomy(client: httpx.AsyncClient, key: str, num: str, region: st
         "rrp": _num(d.get(rrp_field)),
         "value_new": _num(d.get("current_value_new")),
         "value_used": _num(d.get("current_value_used")),
+        "info": info,
     }
 
 
@@ -112,6 +132,26 @@ async def brickset(client: httpx.AsyncClient, key: str, num: str, region: str = 
     elif lego.get("dateFirstAvailable"):
         retired = False
     img = (s.get("image") or {}).get("imageURL")
+    lc = s.get("LEGOCom") or {}
+    dims = s.get("dimensions") or {}
+    bc = s.get("barcode") or {}
+    rating = _num(s.get("rating"))
+    info = {
+        "released_date": s.get("launchDate") or lego.get("dateFirstAvailable"),
+        "retired_date": s.get("exitDate") or lego.get("dateLastAvailable"),
+        "availability": s.get("availability"),
+        "rrp_regions": {k: _num((lc.get(src) or {}).get("retailPrice"))
+                        for k, src in (("US", "US"), ("UK", "UK"), ("CA", "CA"), ("EU", "DE"))
+                        if _num((lc.get(src) or {}).get("retailPrice"))},
+        "ean": bc.get("EAN"),
+        "upc": bc.get("UPC"),
+        "age_min": (s.get("ageRange") or {}).get("min"),
+        "dimensions_cm": [dims.get(k) for k in ("width", "depth", "height")] if dims.get("height") else None,
+        "weight_kg": _num(dims.get("weight")),
+        "packaging": s.get("packagingType") if s.get("packagingType") not in (None, "{Not specified}") else None,
+        "rating": rating if rating else None,
+        "brickset_url": s.get("bricksetURL"),
+    }
     return {
         "title": s.get("name"),
         "theme": s.get("theme"),
@@ -122,6 +162,7 @@ async def brickset(client: httpx.AsyncClient, key: str, num: str, region: str = 
         "retired": retired,
         "rrp": _num(lego.get("retailPrice")),
         "image_url": img,
+        "info": info,
     }
 
 
@@ -169,6 +210,7 @@ async def rebrickable(client: httpx.AsyncClient, key: str, num: str, region: str
         "pieces": s.get("num_parts"),
         "year": s.get("year"),
         "image_url": s.get("set_img_url"),
+        "info": {"rebrickable_url": s.get("set_url")},
     }
 
 
@@ -224,7 +266,8 @@ async def _bl_get(client, creds, path, params=None):
 
 
 async def _bl_price(client, creds, num, cond, currency, country, wider):
-    """Average price over the last 6 months of sales; falls back to a wider region, then current listings."""
+    """Average price over the last 6 months of sales; falls back to a wider region, then current listings.
+    Returns (value, stats)."""
     attempts = []
     if country:
         attempts.append(("sold", {"country_code": country}))
@@ -237,11 +280,15 @@ async def _bl_price(client, creds, num, cond, currency, country, wider):
             "guide_type": guide, "new_or_used": cond, "currency_code": currency, "vat": "Y", **where,
         })
         if d is None:
-            return None
+            return None, None
         avg = _num(d.get("qty_avg_price")) or _num(d.get("avg_price"))
-        if avg and int(d.get("total_quantity") or d.get("unit_quantity") or 0) > 0:
-            return round(avg, 2)
-    return None
+        qty = int(d.get("total_quantity") or d.get("unit_quantity") or 0)
+        if avg and qty > 0:
+            return round(avg, 2), {
+                "avg": round(avg, 2), "min": _num(d.get("min_price")), "max": _num(d.get("max_price")),
+                "qty": qty, "kind": guide, "where": where.get("country_code") or where.get("region"),
+            }
+    return None, None
 
 
 async def bricklink(client: httpx.AsyncClient, creds, num: str, region: str = "UK"):
@@ -251,8 +298,8 @@ async def bricklink(client: httpx.AsyncClient, creds, num: str, region: str = "U
     item = await _bl_get(client, creds, f"/items/SET/{full_number(num)}")
     if not item:
         return None
-    vn = await _bl_price(client, creds, num, "N", currency, country, wider)
-    vu = await _bl_price(client, creds, num, "U", currency, country, wider)
+    vn, sn = await _bl_price(client, creds, num, "N", currency, country, wider)
+    vu, su = await _bl_price(client, creds, num, "U", currency, country, wider)
     img = item.get("image_url") or ""
     if img.startswith("//"):
         img = "https:" + img
@@ -263,6 +310,7 @@ async def bricklink(client: httpx.AsyncClient, creds, num: str, region: str = "U
         "value_new": vn,
         "value_used": vu,
         "retired": None,
+        "info": {"bl_new": sn, "bl_used": su, "bl_currency": currency},
     }
 
 
@@ -298,10 +346,36 @@ async def lookup(num: str, keys: dict, region: str = "UK"):
     merged["value_new"] = be.get("value_new") if be.get("value_new") is not None else bl.get("value_new")
     merged["value_used"] = be.get("value_used") if be.get("value_used") is not None else bl.get("value_used")
     merged["value_source"] = "brickeconomy" if be.get("value_new") is not None else ("bricklink" if bl else None)
+    merged["info"] = merge_info({}, *[results.get(p, {}).get("info") or {} for p in
+                                      ("brickeconomy", "brickset", "bricklink", "rebrickable")])
     merged["sources"] = list(results.keys())
     merged["errors"] = errors
     merged["found"] = bool(results)
     return merged
+
+
+def merge_info(base: dict, *newer: dict) -> dict:
+    """Merge info dicts. Earlier arguments in `newer` win over later ones; anything new wins over `base`.
+    Empty values never overwrite; rrp_regions merge per region."""
+    out = dict(base or {})
+    fresh: dict = {}
+    for d in newer:
+        for k, v in (d or {}).items():
+            if v in (None, "", [], {}):
+                continue
+            if k == "rrp_regions":
+                cur = dict(fresh.get(k) or {})
+                for rk, rv in v.items():
+                    cur.setdefault(rk, rv)
+                fresh[k] = cur
+            elif k not in fresh:
+                fresh[k] = v
+    for k, v in fresh.items():
+        if k == "rrp_regions":
+            out[k] = {**(out.get(k) or {}), **v}
+        else:
+            out[k] = v
+    return out
 
 
 async def test_key(provider: str, key: str):

@@ -33,7 +33,23 @@ DEMO = [
     ("31120", "Medieval Castle", "Creator", "3 in 1", 1426, 99.99, 79.99, 141, 103, 2021, 1, "unboxed", [], None),
     ("40220", "London Bus", "Creator", "Promotional", 118, 0, None, 14, 9, 2016, 1, "storage", ["Box A"], 1),
     ("40517", "Vespa", "Creator", "Promotional", 118, 0, None, 11, 7, 2021, 1, "displayed", [], None),
+    # wishlist
+    ("10333", "The Lord of the Rings: Barad-dûr", "Icons", "Lord of the Rings", 5471, 399.99, None, 405, 330, 2024, 0, "wishlist", [], None),
+    ("21348", "Dungeons & Dragons: Red Dragon's Tale", "Ideas", "Misc", 3745, 309.99, None, 318, 262, 2024, 0, "wishlist", [], None),
+    ("75192", "Millennium Falcon", "Star Wars", "Ultimate Collector Series", 7541, 734.99, None, 760, 610, 2017, 0, "wishlist", [], None),
+    ("10326", "Natural History Museum", "Icons", "Modular", 4014, 269.99, None, 289, 228, 2023, 1, "wishlist", [], None),
 ]
+
+INFO = {
+    "21323": {"released_date": "2020-08-01", "retired_date": "2022-12-31", "availability": "Retail",
+              "rrp_regions": {"UK": 299.99, "US": 349.99, "CA": 449.99, "EU": 349.99, "AU": 549.99},
+              "ean": "5702016799522", "upc": "673419333450", "value_used_low": 205, "value_used_high": 288,
+              "growth_last_year": 4.2, "age_min": 18, "dimensions_cm": [57.9, 11.6, 47.9], "weight_kg": 4.31,
+              "packaging": "Box", "rating": 4.6,
+              "bl_new": {"avg": 318, "min": 279, "max": 365, "qty": 23, "kind": "sold", "where": "UK"},
+              "bl_used": {"avg": 241, "min": 190, "max": 290, "qty": 11, "kind": "sold", "where": "UK"}},
+}
+WISH_BL = {"10333": 372, "21348": 289, "75192": 689, "10326": 279}
 
 db.set_setting("setup_done", "1")
 db.set_setting("collection_name", "Demo collection")
@@ -42,7 +58,9 @@ for (num, title, theme, sub, pcs, rrp, paid, vn, vu, yr, ret, st, tags, bags) in
     sid = main.insert_set({
         "set_number": num, "title": title, "theme": theme, "subtheme": sub, "pieces": pcs, "rrp": rrp, "paid": paid,
         "value_new": vn, "value_used": vu, "year": yr, "retired": ret, "status": st, "bags": bags,
-        "value_source": "brickeconomy",
+        "value_source": "bricklink",
+        "info": INFO.get(num) or ({"bl_new": {"avg": WISH_BL[num] + 20, "min": WISH_BL[num], "max": WISH_BL[num] + 60,
+                                               "qty": 9, "kind": "sold", "where": "UK"}, "age_min": 18} if num in WISH_BL else None),
     }, tags)
     # a year of made-up weekly value history drifting towards today's value
     rate = random.uniform(0.002, 0.006)
@@ -52,7 +70,7 @@ for (num, title, theme, sub, pcs, rrp, paid, vn, vu, yr, ret, st, tags, bags) in
         with db.tx() as c:
             c.execute("INSERT OR REPLACE INTO value_history VALUES(?,?,?,?)", (sid, d, round(vn * f, 2), round(vu * f, 2)))
 
-sets = main.decorate(db.q("SELECT * FROM sets"))
+sets = main.owned_sets()
 total_now = sum(s["value"] or 0 for s in sets)
 spent = sum(s["spent"] for s in sets)
 for w in range(52, -1, -1):
@@ -60,4 +78,6 @@ for w in range(52, -1, -1):
     v = total_now * (1 - w * 0.0042) + random.uniform(-25, 25) * (w > 0)
     with db.tx() as c:
         c.execute("INSERT OR REPLACE INTO collection_history VALUES(?,?,?,?)", (d, round(v, 2), spent, len(sets)))
+db.set_setting("share_token", "demo-wishlist")
+db.set_setting("share_title", "Demo wishlist")
 print(f"Demo collection: {len(sets)} sets, worth {total_now:.2f}")
