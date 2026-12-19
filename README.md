@@ -79,7 +79,7 @@ Import from the setup wizard, or later from **Settings → Import & backup → I
 - A value of `0` is treated as *unknown*.
 - A numeric `Storage Box` becomes a `Box N` tag and puts the set *In storage*.
 - Rows without a set number and title (such as totals rows) are skipped.
-- Set numbers you already have are skipped, unless you tick **Update sets I already have**. Then the sheet's filled-in columns update those sets and its tags are added. Values fetched from BrickEconomy, and any status you've changed, are kept unless the sheet has a `Status` column.
+- Set numbers you already have are skipped, unless you tick **Update sets I already have**. Then the sheet's filled-in columns update those sets and its tags are added. Values fetched from BrickLink or BrickEconomy, and any status you've changed, are kept unless the sheet has a `Status` column.
 
 ## Development
 
