@@ -290,7 +290,7 @@ function renderMain() {
       <div class="stat"><div class="label">Sets</div><div class="value num">${fmtN(st.sets)}</div><div class="sub">${counts.boxed} boxed · ${counts.displayed} displayed${counts.wishlist ? ` · ${counts.wishlist} wished for` : ""}</div></div>
       <div class="stat"><div class="label">Pieces</div><div class="value num">${fmtN(st.pieces)}</div><div class="sub">${st.sets ? fmtN(Math.round(st.pieces / st.sets)) : 0} per set on average</div></div>
       <div class="stat"><div class="label">Spent</div><div class="value num">${fmt(st.spent, { round: true })}</div><div class="sub">RRP, or what you actually paid</div></div>
-      <div class="stat"><div class="label">Worth now</div><div class="value num">${fmt(st.value, { round: true })}</div><div class="sub">${st.valued_sets}/${st.sets} sets valued</div>${sparkline(hist)}</div>
+      <div class="stat"><div class="label">Worth now</div><div class="value num">${fmt(st.value, { round: true })}</div><div class="sub">${st.valued_sets}/${st.sets} sets valued</div>${hist.length > 1 ? sparkline(hist) : `<span class="spark-hint">Value chart starts<br>after a second day</span>`}</div>
       <div class="stat wide"><div class="label">Gain</div><div class="value num ${gain >= 0 ? "good" : "bad"}">${gain >= 0 ? "+" : "−"}${fmt(Math.abs(gain), { round: true })}</div>
         <div class="sub">${st.valued_spent ? `${gain >= 0 ? "+" : ""}${Math.round((gain / st.valued_spent) * 100)}%` : ""}${st.valued_sets < st.sets ? ` across the ${st.valued_sets} valued sets` : ""}${S.settings.last_refresh ? ` · values updated ${esc(S.settings.last_refresh)}` : ""}</div></div>
     </section>

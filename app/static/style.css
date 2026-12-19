@@ -295,3 +295,5 @@ main { padding-bottom: 30px; }
 .linkrow .btn { text-decoration: none; }
 @media (max-width: 560px) { .status-pick { grid-template-columns: repeat(2, 1fr); } .info-grid { grid-template-columns: repeat(2, 1fr); } }
 a.btn { text-decoration: none; }
+.spark-hint { position: absolute; right: 14px; bottom: 12px; font-size: 11px; line-height: 1.3; color: var(--muted); text-align: right; opacity: .75; }
+@media (max-width: 900px) { .spark-hint { display: none; } }
