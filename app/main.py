@@ -24,6 +24,19 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 STATUSES = ["boxed", "unboxed", "displayed", "storage"]
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 
+
+def _version():
+    try:
+        with open(os.path.join(os.path.dirname(__file__), "VERSION")) as f:
+            v = f.read().strip()
+    except OSError:
+        v = "dev"
+    sha = (os.environ.get("GIT_SHA") or "")[:7]
+    return {"version": v, "build": sha}
+
+
+VERSION = _version()
+
 db.init()
 
 
@@ -84,6 +97,7 @@ def state(request: Request):
         "auth_required": auth_required(),
         "authed": (not auth_required()) or bool(request.session.get("auth")),
         "password_from_env": bool(os.environ.get("APP_PASSWORD")),
+        **VERSION,
     }
 
 

@@ -90,7 +90,7 @@ DATA_DIR=./data uvicorn app.main:app --reload --port 8000
 
 For a demo collection: `DATA_DIR=./demo-data python scripts/demo_data.py`. To regenerate the README screenshots, run `scripts/screenshots.py`, which needs Playwright.
 
-The backend is FastAPI with SQLite. The frontend is plain HTML, CSS and JavaScript in `app/static/` with no build step. Each push to `main` builds a multi-arch image to GHCR.
+The backend is FastAPI with SQLite. The frontend is plain HTML, CSS and JavaScript in `app/static/` with no build step. Each push to `main` builds a multi-arch image to GHCR, tagged `latest`, the version in `app/VERSION` and the commit ID. The version and commit are shown at the bottom of every page. Bump `app/VERSION` when releasing changes.
 
 ## Licence
 

@@ -59,8 +59,13 @@ function delta(value, spent) {
 }
 
 /* ---------------- boot ---------------- */
+function showVersion() {
+  const v = S.state || {};
+  $("#ver").innerHTML = `<a href="https://github.com/ashstancill/LegoTracker/commits/main" target="_blank" rel="noopener">LegoTracker v${esc(v.version || "?")}${v.build ? ` · ${esc(v.build)}` : ""}</a>`;
+}
 async function boot() {
   S.state = await api("/state");
+  showVersion();
   if (S.state.authed && S.state.setup_done) await loadAll();
   render();
   setInterval(() => S.state?.authed && S.state.setup_done && pollRefresh(true), 60000);
