@@ -23,7 +23,7 @@ const ICON = {
 const S = {
   state: null, settings: {}, sets: [], tags: [], stats: null, refresh: null,
   view: JSON.parse(localStorageGet("lt.view") || "null") || {
-    q: "", status: "all", theme: "", tag: "", retired: "", sort: "theme", group: "theme", layout: "grid", size: 210,
+    q: "", status: "all", theme: "", tag: "", retired: "", sort: "theme", group: "theme", layout: "grid", groupLayout: "compact", size: 210,
   },
 };
 function localStorageGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
@@ -301,6 +301,7 @@ function renderMain() {
       <select class="sel" id="f-sort">${Object.entries({ theme: "Theme", title: "Name", number: "Set number", value: "Value", spent: "Spent", gain: "Gain (£)", gainpct: "Gain (%)", pieces: "Pieces", year: "Year", added: "Recently added" }).map(([k, l]) => `<option value="${k}" ${v.sort === k ? "selected" : ""}>${l.replace("£", sym())}</option>`).join("")}</select>
       <span class="label">Group</span>
       <select class="sel" id="f-group">${Object.entries({ none: "None", theme: "Theme", status: "Status", tag: "Storage tag", year: "Year", retired: "Retired" }).map(([k, l]) => `<option value="${k}" ${v.group === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+      ${v.group !== "none" && v.layout === "grid" ? `<div class="seg" title="How groups are laid out"><button data-gl="compact" class="${(v.groupLayout || "compact") === "compact" ? "on" : ""}">Compact</button><button data-gl="rows" class="${v.groupLayout === "rows" ? "on" : ""}">Rows</button></div>` : ""}
       <label class="range hide-sm" title="Card size"><input type="range" id="f-size" min="160" max="320" step="10" value="${v.size}"></label>
       </div><div class="seg"><button data-l="grid" class="${v.layout === "grid" ? "on" : ""}" title="Grid">${ICON.grid.replace("<svg", '<svg width="16" height="16"')}</button><button data-l="list" class="${v.layout === "list" ? "on" : ""}" title="List">${ICON.list.replace("<svg", '<svg width="16" height="16"')}</button></div>
     </section>
@@ -317,6 +318,7 @@ function renderMain() {
   $("#f-group").onchange = (e) => upd("group", e.target.value);
   $("#f-size").oninput = (e) => { v.size = +e.target.value; saveView(); document.documentElement.style.setProperty("--card-min", v.size + "px"); };
   $$("[data-l]").forEach((b) => (b.onclick = () => upd("layout", b.dataset.l)));
+  $$("[data-gl]").forEach((b) => (b.onclick = () => upd("groupLayout", b.dataset.gl)));
   wireCards();
 }
 
@@ -362,10 +364,11 @@ function renderSets(rows) {
   if (S.view.group === "year") keys.sort((a, b) => b.localeCompare(a));
   else if (S.view.group === "status") keys.sort((a, b) => Object.values(STATUS).findIndex((x) => x.label === a) - Object.values(STATUS).findIndex((x) => x.label === b));
   else if (S.view.sort === "theme" || S.view.group !== "theme") keys.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  return keys.map((k) => {
+  const compact = (S.view.groupLayout || "compact") === "compact";
+  return `<div class="groups ${compact ? "compact" : "rows"}">` + keys.map((k) => {
     const g = groups.get(k), vg = g.filter((s) => s.value != null), val = vg.reduce((a, s) => a + s.value, 0), sp = vg.reduce((a, s) => a + (s.spent || 0), 0);
-    return `<div class="group"><div class="group-head"><h2>${esc(k)}</h2><span class="meta num">${g.length} set${g.length === 1 ? "" : "s"} · ${vg.length ? `${fmt(val, { round: true })} ${delta(val, sp)}` : "no values yet"}${vg.length && vg.length < g.length ? ` <span class="src">(${vg.length} valued)</span>` : ""}</span></div><div class="grid">${g.map(card).join("")}</div></div>`;
-  }).join("");
+    return `<div class="group" style="--cols:${Math.min(g.length, 6)}"><div class="group-head"><h2>${esc(k)}</h2><span class="meta num">${g.length} set${g.length === 1 ? "" : "s"} · ${vg.length ? `${fmt(val, { round: true })} ${delta(val, sp)}` : "no values yet"}${vg.length && vg.length < g.length ? ` <span class="src">(${vg.length} valued)</span>` : ""}</span></div><div class="grid">${g.map(card).join("")}</div></div>`;
+  }).join("") + "</div>";
 }
 function wireCards() { $$("[data-id]", $("#sets")).forEach((el) => (el.onclick = () => openSet(+el.dataset.id))); }
 

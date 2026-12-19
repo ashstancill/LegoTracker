@@ -4,7 +4,7 @@ A self-hosted tracker for a LEGO collection. It keeps what you spent, what the c
 
 ![Collection grid](docs/grid.png)
 
-- **Image grid or list**, sort by theme, value, gain, pieces, year and more, and group by theme, status, storage tag, year or retired status.
+- **Image grid or list**, sort by theme, value, gain, pieces, year and more, and group by theme, status, storage tag, year or retired status. Groups can be **Compact** (each group is a panel sized to its sets, with small groups side by side) or **Rows** (each group full width).
 - **Add by set number.** Type the number off the box and the name, theme, subtheme, pieces, RRP, year, retired status, image and current value fill in.
 - **Spending:** RRP by default, or tick *I paid a different amount* to record what you actually paid.
 - **Values:** updated daily from BrickLink's price guide (or BrickEconomy, with Premium). Sealed sets use the new price and opened sets the used price (you can change this). You can also fix a value by hand.

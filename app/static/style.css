@@ -251,3 +251,15 @@ select.sel { padding: 8px 30px 8px 11px; border-radius: 10px; border: 1px solid 
 #ver a:hover { text-decoration: underline; }
 .center { min-height: calc(100vh - 40px); }
 main { padding-bottom: 30px; }
+
+/* compact groups: each group is a panel sized to its sets, panels flow side by side */
+.groups.compact { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.groups.compact .group { margin: 0; background: color-mix(in srgb, var(--panel) 55%, transparent); border: 1px solid var(--line);
+  border-radius: calc(var(--radius) + 4px); padding: 12px 14px 14px;
+  width: calc(var(--cols) * var(--card-min) + (var(--cols) - 1) * 14px + 30px); max-width: 100%; }
+.groups.compact .group-head { margin: 0 2px 10px; flex-wrap: wrap; row-gap: 2px; }
+.groups.compact .group .grid { grid-template-columns: repeat(auto-fill, minmax(var(--card-min), 1fr)); }
+@media (max-width: 640px) {
+  .groups.compact .group { width: 100%; padding: 10px; }
+  .groups.compact .group .grid { grid-template-columns: repeat(auto-fill, minmax(min(var(--card-min), calc(50% - 7px)), 1fr)); }
+}
