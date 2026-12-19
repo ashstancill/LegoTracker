@@ -296,8 +296,14 @@ function renderMain() {
   wireCards();
 }
 
+function themeHue(t) { let h = 0; for (const c of String(t || "")) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 360; }
+function phHTML(s) {
+  const h = themeHue(s.theme);
+  return `<div class="ph" style="--h:${h}">${ICON.brick}<span>${esc(s.set_number)}</span></div>`;
+}
+window.phSwap = (img, id) => { const s = S.sets.find((x) => x.id === id) || { set_number: "", theme: "" }; img.outerHTML = phHTML(s); };
 function imgTag(s, cls = "") {
-  return `<img class="${cls}" loading="lazy" src="/api/image/${s.id}?v=${encodeURIComponent(s.image_url || "")}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'ph',innerHTML:${esc(JSON.stringify(ICON.brick + "<span>" + esc(s.set_number) + "</span>"))}}))">`;
+  return `<img class="${cls}" loading="lazy" src="/api/image/${s.id}?v=${encodeURIComponent(s.image_url || "")}" alt="" onerror="phSwap(this, ${s.id})">`;
 }
 
 function card(s) {
@@ -555,7 +561,9 @@ async function openSettings(tab = "general") {
     tags: `<p class="src" style="margin-top:0">Tags say where a set lives, for example "Box 3", "Loft" or "Shelf A". You can also create them while editing a set.</p>
       <div class="taglist">${S.tags.map((t) => `<div class="row" data-tid="${t.id}"><input value="${esc(t.name)}"><span class="src">${t.count} set${t.count === 1 ? "" : "s"}</span><button class="btn small danger ghost" data-del>Delete</button></div>`).join("") || '<p class="src">No tags yet.</p>'}</div>
       <form class="keyrow field" id="newtag" style="margin-top:12px"><input placeholder="New tag name"><button class="btn small">Add</button></form>`,
-    data: `<div class="provider"><h4>Import CSV</h4><p>Adds sets from a spreadsheet. Set numbers you already have are skipped.</p><input type="file" id="s-csv" accept=".csv"></div>
+    data: `<div class="provider"><h4>Import CSV</h4><p>Adds sets from a spreadsheet. Columns are matched by name, so a <b>Set Number, Title, Theme, Subtheme, Pieces, RRP, Value…, Released, Retired?, Storage Box, # Bags</b> sheet imports as-is. <a href="/static/example.csv" download>Example file</a></p>
+        <label class="check" style="margin-bottom:8px"><input type="checkbox" id="s-csv-update"> Update sets I already have <span class="src">(otherwise they're skipped; values fetched from BrickEconomy and your own changes to status are kept unless the sheet has a Status column)</span></label>
+        <input type="file" id="s-csv" accept=".csv,text/csv"></div>
       <div class="provider"><h4>Export</h4><p>Download everything as a spreadsheet, or a full backup (sets, tags and value history) as JSON.</p>
         <a class="btn small" href="/api/export/csv">Download CSV</a> <a class="btn small" href="/api/backup">Download backup</a></div>
       <div class="provider"><h4>Restore backup</h4><p>Replaces the whole collection with a backup file.</p><input type="file" id="s-restore" accept=".json"></div>
@@ -590,7 +598,7 @@ async function openSettings(tab = "general") {
     $("#newtag").onsubmit = async (e) => { e.preventDefault(); const n = $("input", e.target).value.trim(); if (!n) return; await api("/tags", { method: "POST", body: { name: n } }); await reload(); openSettings("tags"); };
   }
   if (tab === "data") {
-    $("#s-csv").onchange = async (e) => { const fd = new FormData(); fd.append("file", e.target.files[0]); try { const r = await api("/import/csv", { method: "POST", body: fd }); toast(`Imported ${r.added} sets${r.skipped ? `, skipped ${r.skipped}` : ""}`); closeModal(); reload(); } catch (err) { toast(err.message); } };
+    $("#s-csv").onchange = async (e) => { const fd = new FormData(); fd.append("file", e.target.files[0]); try { const r = await api(`/import/csv?update=${$("#s-csv-update").checked ? 1 : 0}`, { method: "POST", body: fd }); toast([`Added ${r.added}`, r.updated && `updated ${r.updated}`, r.skipped && `skipped ${r.skipped} already in the collection`].filter(Boolean).join(", ")); closeModal(); reload(); } catch (err) { toast(err.message); } };
     $("#s-restore").onchange = async (e) => { if (!confirm("Replace the whole collection with this backup?")) return; const fd = new FormData(); fd.append("file", e.target.files[0]); try { const r = await api("/restore", { method: "POST", body: fd }); toast(`Restored ${r.sets} sets`); closeModal(); S.settings = await api("/settings"); reload(); } catch (err) { toast(err.message); } };
     $("#s-wipe").onclick = async () => { if (!confirm("Remove every set? This can't be undone. Download a backup first if you're unsure.")) return; await api("/remove-all", { method: "POST" }); closeModal(); toast("All sets removed"); reload(); };
   }

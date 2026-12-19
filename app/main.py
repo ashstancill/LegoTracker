@@ -559,25 +559,32 @@ def _map_headers(headers):
 
 @app.post("/api/import/csv")
 async def import_csv(file: UploadFile, request: Request):
-    text = (await file.read()).decode("utf-8-sig", errors="replace")
-    rows = list(csv.reader(io.StringIO(text)))
+    raw = await file.read()
+    for enc in ("utf-8-sig", "cp1252", "latin-1"):  # Excel on Windows often saves cp1252 (£ as 0xA3)
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    try:
+        dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t")
+    except csv.Error:
+        dialect = csv.excel
+    rows = list(csv.reader(io.StringIO(text), dialect))
     if not rows:
         raise HTTPException(400, "Empty file")
     m = _map_headers(rows[0])
     if "set_number" not in m and "title" not in m:
         raise HTTPException(400, "Couldn't find a 'Set Number' or 'Title' column")
-    skip_existing = request.query_params.get("skip_existing", "1") == "1"
-    existing = {r["set_number"] for r in db.q("SELECT set_number FROM sets")}
-    added = skipped = 0
+    update_existing = request.query_params.get("update", "0") == "1"
+    existing = {r["set_number"]: r for r in db.q("SELECT id, set_number, value_source FROM sets")}
+    added = skipped = updated = 0
     for row in rows[1:]:
         get = lambda f: row[m[f]].strip() if f in m and m[f] < len(row) else ""
         num, title = get("set_number"), get("title")
         if not num or not title:  # totals rows etc.
             continue
         num = providers.short_number(num)
-        if skip_existing and num in existing:
-            skipped += 1
-            continue
         value = money(get("value"))
         value = value if value else None  # £0.00 means "unknown" in most sheets
         box = get("storage_box")
@@ -586,8 +593,6 @@ async def import_csv(file: UploadFile, request: Request):
             tags.append(box if not box.isdigit() else f"Box {box}")
         status = get("status").lower()
         status = {"in storage": "storage", "stored": "storage", "sealed": "boxed", "new": "boxed"}.get(status, status)
-        if status not in STATUSES:
-            status = "storage" if box else "displayed"
         retired = get("retired").lower()
         data = {
             "set_number": num,
@@ -600,9 +605,33 @@ async def import_csv(file: UploadFile, request: Request):
             "year": get("year") or None,
             "retired": None if not retired else retired.startswith("y"),
             "bags": money(get("bags")) if get("bags") else None,
-            "status": status,
             "notes": get("notes"),
         }
+        if num in existing:
+            if not update_existing:
+                skipped += 1
+                continue
+            ex = existing[num]
+            # Only overwrite with columns that have something in them; keep API values and manual tweaks
+            patch = {k: v for k, v in data.items() if v not in (None, "") and k != "set_number"}
+            if status in STATUSES:  # a Storage Box alone never moves a set you've since put on display
+                patch["status"] = status
+            if value is not None and ex["value_source"] in (None, "import"):
+                patch["value_new"] = patch["value_used"] = value
+            patch = clean(patch)
+            if value is not None and ex["value_source"] in (None, "import"):
+                patch["value_source"] = "import"
+            if patch:
+                with db.tx() as c:
+                    c.execute(f"UPDATE sets SET {','.join(f'{k}=?' for k in patch)} WHERE id=?",
+                              [*patch.values(), ex["id"]])
+            if tags:
+                current = [t["name"] for t in db.q(
+                    "SELECT t.name FROM set_tags st JOIN tags t ON t.id=st.tag_id WHERE st.set_id=?", (ex["id"],))]
+                set_tags(ex["id"], current + [t for t in tags if t.lower() not in {c.lower() for c in current}])
+            updated += 1
+            continue
+        data["status"] = status if status in STATUSES else ("storage" if box else "displayed")
         if value is not None:
             # A sheet value is a single manual figure: use it for both until the first API refresh
             data["value_new"] = data["value_used"] = value
@@ -610,10 +639,10 @@ async def import_csv(file: UploadFile, request: Request):
         sid = insert_set(data, tags)
         if value is not None:
             record_history(sid, value, value)
-        existing.add(num)
+        existing[num] = {"id": sid, "set_number": num, "value_source": "import" if value is not None else None}
         added += 1
     snapshot_collection()
-    return {"added": added, "skipped": skipped}
+    return {"added": added, "skipped": skipped, "updated": updated}
 
 
 EXPORT_COLS = [

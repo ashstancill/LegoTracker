@@ -2,6 +2,8 @@
 
 A self-hosted tracker for a LEGO collection. It keeps what you spent, what the collection is worth now, and where every set lives.
 
+![Collection grid](docs/grid.png)
+
 - **Image grid or list**, sort by theme, value, gain, pieces, year and more, and group by theme, status, storage tag, year or retired status.
 - **Add by set number.** Type the number off the box and the name, theme, subtheme, pieces, RRP, year, retired status, image and current value fill in.
 - **Spending:** RRP by default, or tick *I paid a different amount* to record what you actually paid.
@@ -9,6 +11,18 @@ A self-hosted tracker for a LEGO collection. It keeps what you spent, what the c
 - **Status:** Boxed, Unboxed, Displayed or In storage, plus free-form **storage tags** ("Box 3", "Loft") and a bag count.
 - **History:** collection value and per-set value over time.
 - **CSV import and export**, JSON backup and restore, an optional password, and a setup wizard.
+
+## Screenshots
+
+| Set details | Storage view |
+| --- | --- |
+| ![Set details: status, storage tags, paid vs RRP, value history](docs/set-detail.png) | ![List view filtered to In storage](docs/storage-list.png) |
+| **Add by set number** | **Dark mode** |
+| ![Adding a set by number](docs/add-set.png) | ![Dark mode](docs/grid-dark.png) |
+
+<p align="center"><img src="docs/mobile.png" width="300" alt="Mobile layout"></p>
+
+<sub>Screenshots use a made-up demo collection (`scripts/demo_data.py`). Box art is replaced by theme-coloured placeholders here; a live install shows real box images.</sub>
 
 ## Data sources
 
@@ -48,12 +62,15 @@ Everything lives in `/data`: `legotracker.db` (SQLite), `images/` (cached box ar
 
 ## Importing a spreadsheet
 
-**Settings → Import & backup → Import CSV** matches columns by name. It recognises: `Set Number`, `Title`, `Theme`, `Subtheme`, `Pieces`, `RRP`, `Paid`, `Value…`, `Released`/`Year`, `Retired?`, `Storage Box`, `# Bags`, `Status`, `Tags` (`;`-separated) and `Notes`.
+Import from the setup wizard, or later from **Settings → Import & backup → Import CSV**. Columns are matched by name, in any order, and any you don't have can be left out. It recognises: `Set Number`, `Title`, `Theme`, `Subtheme`, `Pieces`, `RRP`, `Paid`, `Value…` (e.g. `Value 2026`), `Released`/`Year`, `Retired?`, `Status`, `Storage Box`, `# Bags`, `Tags` (`;`-separated) and `Notes`. See [`app/static/example.csv`](app/static/example.csv).
 
+- Google Sheets and Excel exports both work: UTF-8 or Windows encoding, comma or semicolon separated.
 - Currency symbols and thousands separators are handled.
+- `Status` accepts Boxed, Unboxed, Displayed or In storage.
 - A value of `0` is treated as *unknown*.
 - A numeric `Storage Box` becomes a `Box N` tag and puts the set *In storage*.
-- Rows without a set number and title (such as totals rows) are skipped, and so are set numbers you already have.
+- Rows without a set number and title (such as totals rows) are skipped.
+- Set numbers you already have are skipped, unless you tick **Update sets I already have**. Then the sheet's filled-in columns update those sets and its tags are added. Values fetched from BrickEconomy, and any status you've changed, are kept unless the sheet has a `Status` column.
 
 ## Development
 
@@ -61,6 +78,8 @@ Everything lives in `/data`: `legotracker.db` (SQLite), `images/` (cached box ar
 pip install -r requirements.txt
 DATA_DIR=./data uvicorn app.main:app --reload --port 8000
 ```
+
+For a demo collection: `DATA_DIR=./demo-data python scripts/demo_data.py`. To regenerate the README screenshots, run `scripts/screenshots.py`, which needs Playwright.
 
 The backend is FastAPI with SQLite. The frontend is plain HTML, CSS and JavaScript in `app/static/` with no build step. Each push to `main` builds a multi-arch image to GHCR.
 
