@@ -1,0 +1,13 @@
+services:
+  legotracker:
+    image: ghcr.io/ashstancill/legotracker:latest
+    container_name: legotracker
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "8716:8000"
+    environment:
+      - TZ=Europe/London
+      # - APP_PASSWORD=change-me   # optional; or set one in the app
+    volumes:
+      - ./data:/data
