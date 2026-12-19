@@ -13,7 +13,7 @@ A self-hosted tracker for a LEGO collection. It keeps what you spent, what the c
 - **Share your wishlist** with a private read-only link (turn it on, off or change it any time), or save it as a PDF. It shows RRP, the lowest recent BrickLink price and links to shops.
 - **Set info:** each set shows regional RRPs, new and used value, growth, forecasts (BrickEconomy), recent BrickLink sales, release and retirement dates, age, box size, weight, barcodes and shop links.
 - **Values for new sets fetch straight away**, at the new price for boxed and wishlist sets and the used price for opened ones.
-- **History:** collection value and per-set value over time.
+- **History:** a full-width collection value chart (worth vs spent, 1M/6M/1Y/All), plus per-set value history. With BrickLink connected, the first value update also fills in about 6 months of weekly values from recent sales, so a new install has a chart straight away. These past points are marked as estimates.
 - **CSV import and export**, JSON backup and restore, an optional password, a setup wizard, and a full reset (type `RESET` to confirm) that returns to the wizard.
 
 ## Screenshots

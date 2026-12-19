@@ -102,6 +102,8 @@ async def brickeconomy(client: httpx.AsyncClient, key: str, num: str, region: st
         "rrp": _num(d.get(rrp_field)),
         "value_new": _num(d.get("current_value_new")),
         "value_used": _num(d.get("current_value_used")),
+        "history_new": events_history(d.get("price_events_new")),
+        "history_used": [],
         "info": info,
     }
 
@@ -214,6 +216,46 @@ async def rebrickable(client: httpx.AsyncClient, key: str, num: str, region: str
     }
 
 
+# --------------------------------------------------------------------- history
+def weekly_history(details, weeks: int = 26):
+    """Turn individual sales [{quantity, unit_price, date_ordered}] into weekly average prices
+    [(monday 'YYYY-MM-DD', price)], oldest first, so a new install has a value history straight away."""
+    from datetime import datetime, timedelta
+    buckets: dict[str, list[float]] = {}
+    cutoff = (date.today() - timedelta(weeks=weeks)).isoformat()
+    for x in details or []:
+        try:
+            d = datetime.fromisoformat(str(x.get("date_ordered", ""))[:10]).date()
+            price = float(x.get("unit_price"))
+            qty = max(1, int(x.get("quantity") or 1))
+        except (TypeError, ValueError):
+            continue
+        monday = (d - timedelta(days=d.weekday())).isoformat()
+        if monday < cutoff or monday >= date.today().isoformat():
+            continue
+        b = buckets.setdefault(monday, [0.0, 0])
+        b[0] += price * qty
+        b[1] += qty
+    return [(k, round(v[0] / v[1], 2)) for k, v in sorted(buckets.items()) if v[1]]
+
+
+def events_history(events):
+    """Best-effort read of BrickEconomy's price_events_new: a list of dated prices."""
+    out = []
+    for e in events or []:
+        if not isinstance(e, dict):
+            continue
+        dk = next((k for k in e if "date" in k.lower()), None)
+        vk = next((k for k in e if k.lower() in ("value", "price", "amount", "value_new")), None)
+        if not dk or not vk:
+            continue
+        try:
+            out.append((str(e[dk])[:10], round(float(e[vk]), 2)))
+        except (TypeError, ValueError):
+            continue
+    return sorted(out)
+
+
 # ------------------------------------------------------------------- BrickLink
 BL_API = "https://api.bricklink.com/api/store/v1"
 # region: (country_code, wider region to fall back to)
@@ -285,6 +327,7 @@ async def _bl_price(client, creds, num, cond, currency, country, wider):
         qty = int(d.get("total_quantity") or d.get("unit_quantity") or 0)
         if avg and qty > 0:
             return round(avg, 2), {
+                "history": weekly_history(d.get("price_detail")) if guide == "sold" else [],
                 "avg": round(avg, 2), "min": _num(d.get("min_price")), "max": _num(d.get("max_price")),
                 "qty": qty, "kind": guide, "where": where.get("country_code") or where.get("region"),
             }
@@ -310,6 +353,8 @@ async def bricklink(client: httpx.AsyncClient, creds, num: str, region: str = "U
         "value_new": vn,
         "value_used": vu,
         "retired": None,
+        "history_new": (sn or {}).pop("history", None) or [],
+        "history_used": (su or {}).pop("history", None) or [],
         "info": {"bl_new": sn, "bl_used": su, "bl_currency": currency},
     }
 

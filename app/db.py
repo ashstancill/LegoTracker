@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS collection_history (
 MIGRATIONS: list[tuple[int, str]] = [
     (1, "ALTER TABLE sets ADD COLUMN info TEXT DEFAULT '{}'"),
     (2, "ALTER TABLE sets ADD COLUMN acquired TEXT"),
+    (3, "ALTER TABLE collection_history ADD COLUMN estimated INTEGER DEFAULT 0"),
 ]
 
 

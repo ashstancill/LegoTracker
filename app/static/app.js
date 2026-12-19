@@ -29,7 +29,7 @@ const ICON = {
 const S = {
   state: null, settings: {}, sets: [], tags: [], stats: null, refresh: null,
   view: JSON.parse(localStorageGet("lt.view") || "null") || {
-    q: "", status: "all", theme: "", tag: "", retired: "", sort: "theme", group: "theme", layout: "grid", groupLayout: "compact", size: 210,
+    q: "", status: "all", theme: "", tag: "", retired: "", sort: "theme", group: "theme", layout: "grid", groupLayout: "compact", size: 210, chart: true, chartRange: "6m",
   },
 };
 function localStorageGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
@@ -262,6 +262,48 @@ function groupKey(s) {
   }
 }
 
+function drawBigChart() {
+  const el = $("#bc-body");
+  if (!el) return;
+  const all = (S.stats.history || []).filter((h) => h.total_value != null);
+  const days = { "1m": 31, "6m": 183, "1y": 366 }[S.view.chartRange || "6m"];
+  const from = days ? new Date(Date.now() - days * 864e5).toISOString().slice(0, 10) : "";
+  const h = all.filter((x) => x.date >= from);
+  if (h.length < 2) {
+    el.innerHTML = `<div class="bc-empty">${all.length < 2 ? "The chart fills in as values are recorded. With BrickLink connected, the next value update also adds about 6 months of past prices from recent sales." : "Not enough points in this range. Try a longer one."}</div>`;
+    return;
+  }
+  const W = Math.max(300, el.clientWidth), H = 220, L = 64, Rm = 14, T = 12, B = 26;
+  const xs = h.map((x) => new Date(x.date).getTime()), x0 = xs[0], x1 = xs[xs.length - 1];
+  const vals = h.flatMap((x) => [x.total_value, x.total_spent ?? x.total_value]);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad = (hi - lo) * 0.12 || hi * 0.05 || 1; lo = Math.max(0, lo - pad); hi += pad;
+  const X = (t) => L + ((t - x0) / (x1 - x0 || 1)) * (W - L - Rm), Y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const path = (k) => h.map((x, i) => `${i ? "L" : "M"}${X(xs[i]).toFixed(1)},${Y(x[k] ?? x.total_value).toFixed(1)}`).join("");
+  const step = (() => { const raw = (hi - lo) / 4, mag = Math.pow(10, Math.floor(Math.log10(raw))); return [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw); })();
+  let grid = "";
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) grid += `<line x1="${L}" x2="${W - Rm}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${fmt(v, { round: true })}</text>`;
+  const nx = Math.min(6, h.length), xl = Array.from({ length: nx }, (_, i) => x0 + ((x1 - x0) * i) / (nx - 1 || 1));
+  const xlab = xl.map((t, i) => `<text x="${X(t)}" y="${H - 6}" text-anchor="${i === 0 ? "start" : i === nx - 1 ? "end" : "middle"}">${new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</text>`).join("");
+  const area = `${path("total_value")}L${X(x1)},${H - B}L${X(x0)},${H - B}Z`;
+  el.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><g class="grid">${grid}</g><g class="xl">${xlab}</g>
+    <path d="${area}" class="area"/><path d="${path("total_spent")}" class="spent"/><path d="${path("total_value")}" class="worth"/>
+    <line class="cross" y1="${T}" y2="${H - B}" x1="-10" x2="-10"/><circle class="dot" r="4" cx="-10" cy="-10"/></svg><div class="bc-tip" hidden></div>`;
+  const svg = $("svg", el), tip = $(".bc-tip", el), cross = $(".cross", el), dot = $(".dot", el);
+  svg.onmousemove = (e) => {
+    const r = svg.getBoundingClientRect(), mx = e.clientX - r.left;
+    let i = 0, best = 1e18; xs.forEach((t, j) => { const d = Math.abs(X(t) - mx); if (d < best) { best = d; i = j; } });
+    const p = h[i], px = X(xs[i]);
+    cross.setAttribute("x1", px); cross.setAttribute("x2", px); dot.setAttribute("cx", px); dot.setAttribute("cy", Y(p.total_value));
+    const g = p.total_value - (p.total_spent || 0);
+    tip.hidden = false;
+    tip.innerHTML = `<b>${fmtDate(p.date)}</b><div>Worth <b>${fmt(p.total_value, { round: true })}</b></div><div>Spent ${fmt(p.total_spent, { round: true })}</div><div class="${g >= 0 ? "good" : "bad"}">${g >= 0 ? "+" : "−"}${fmt(Math.abs(g), { round: true })}</div>${p.estimated ? '<div class="est">Estimated from past sales</div>' : ""}`;
+    tip.style.left = Math.min(px + 12, W - 150) + "px"; tip.style.top = "10px";
+  };
+  svg.onmouseleave = () => { tip.hidden = true; cross.setAttribute("x1", -10); cross.setAttribute("x2", -10); dot.setAttribute("cx", -10); };
+}
+let _rsz; window.addEventListener("resize", () => { clearTimeout(_rsz); _rsz = setTimeout(drawBigChart, 150); });
+
 function sparkline(points, color = "var(--accent)") {
   if (!points || points.length < 2) return "";
   const w = 200, h = 40, min = Math.min(...points), max = Math.max(...points), span = max - min || 1;
@@ -290,10 +332,15 @@ function renderMain() {
       <div class="stat"><div class="label">Sets</div><div class="value num">${fmtN(st.sets)}</div><div class="sub">${counts.boxed} boxed · ${counts.displayed} displayed${counts.wishlist ? ` · ${counts.wishlist} wished for` : ""}</div></div>
       <div class="stat"><div class="label">Pieces</div><div class="value num">${fmtN(st.pieces)}</div><div class="sub">${st.sets ? fmtN(Math.round(st.pieces / st.sets)) : 0} per set on average</div></div>
       <div class="stat"><div class="label">Spent</div><div class="value num">${fmt(st.spent, { round: true })}</div><div class="sub">RRP, or what you actually paid</div></div>
-      <div class="stat"><div class="label">Worth now</div><div class="value num">${fmt(st.value, { round: true })}</div><div class="sub">${st.valued_sets}/${st.sets} sets valued</div>${hist.length > 1 ? sparkline(hist) : `<span class="spark-hint">Value chart starts<br>after a second day</span>`}</div>
+      <div class="stat"${v.chart === false ? ' id="bc-show" style="cursor:pointer" title="Show the value chart"' : ""}><div class="label">Worth now</div><div class="value num">${fmt(st.value, { round: true })}</div><div class="sub">${st.valued_sets}/${st.sets} sets valued</div>${hist.length > 1 ? sparkline(hist) : `<span class="spark-hint">Value chart starts<br>after a second day</span>`}</div>
       <div class="stat wide"><div class="label">Gain</div><div class="value num ${gain >= 0 ? "good" : "bad"}">${gain >= 0 ? "+" : "−"}${fmt(Math.abs(gain), { round: true })}</div>
         <div class="sub">${st.valued_spent ? `${gain >= 0 ? "+" : ""}${Math.round((gain / st.valued_spent) * 100)}%` : ""}${st.valued_sets < st.sets ? ` across the ${st.valued_sets} valued sets` : ""}${S.settings.last_refresh ? ` · values updated ${esc(S.settings.last_refresh)}` : ""}</div></div>
     </section>
+    ${v.chart !== false ? `<section class="bigchart" id="bigchart">
+      <div class="bc-head"><h3>Collection value</h3><span class="bc-legend"><i class="w"></i>Worth <i class="s"></i>Spent</span><div class="spacer"></div>
+        <div class="seg small">${["1m", "6m", "1y", "all"].map((r) => `<button data-cr="${r}" class="${(v.chartRange || "6m") === r ? "on" : ""}">${r.toUpperCase()}</button>`).join("")}</div>
+        <button class="btn small ghost" id="bc-hide" title="Hide chart">Hide</button></div>
+      <div class="bc-body" id="bc-body"></div></section>` : ""}
     <section class="toolbar">
       <div class="search">${ICON.search}<input id="f-q" placeholder="Search sets, numbers, tags…" value="${esc(v.q)}"></div>
       <div class="seg" id="f-status">
@@ -329,6 +376,10 @@ function renderMain() {
   $$("[data-l]").forEach((b) => (b.onclick = () => upd("layout", b.dataset.l)));
   $$("[data-gl]").forEach((b) => (b.onclick = () => upd("groupLayout", b.dataset.gl)));
   $("#b-share") && ($("#b-share").onclick = openShare);
+  $$("[data-cr]").forEach((b) => (b.onclick = () => { v.chartRange = b.dataset.cr; saveView(); $$("[data-cr]").forEach((x) => x.classList.toggle("on", x === b)); drawBigChart(); }));
+  $("#bc-hide") && ($("#bc-hide").onclick = () => upd("chart", false));
+  $("#bc-show") && ($("#bc-show").onclick = () => upd("chart", true));
+  drawBigChart();
   wireCards();
 }
 

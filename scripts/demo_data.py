@@ -68,7 +68,7 @@ for (num, title, theme, sub, pcs, rrp, paid, vn, vu, yr, ret, st, tags, bags) in
         f = 1 - w * rate + (random.uniform(-0.012, 0.012) if w else 0)
         d = (date.today() - timedelta(weeks=w)).isoformat()
         with db.tx() as c:
-            c.execute("INSERT OR REPLACE INTO value_history VALUES(?,?,?,?)", (sid, d, round(vn * f, 2), round(vu * f, 2)))
+            c.execute("INSERT OR REPLACE INTO value_history(set_id,date,value_new,value_used) VALUES(?,?,?,?)", (sid, d, round(vn * f, 2), round(vu * f, 2)))
 
 sets = main.owned_sets()
 total_now = sum(s["value"] or 0 for s in sets)
@@ -77,7 +77,7 @@ for w in range(52, -1, -1):
     d = (date.today() - timedelta(weeks=w)).isoformat()
     v = total_now * (1 - w * 0.0042) + random.uniform(-25, 25) * (w > 0)
     with db.tx() as c:
-        c.execute("INSERT OR REPLACE INTO collection_history VALUES(?,?,?,?)", (d, round(v, 2), spent, len(sets)))
+        c.execute("INSERT OR REPLACE INTO collection_history(date,total_value,total_spent,set_count) VALUES(?,?,?,?)", (d, round(v, 2), spent, len(sets)))
 db.set_setting("share_token", "demo-wishlist")
 db.set_setting("share_title", "Demo wishlist")
 print(f"Demo collection: {len(sets)} sets, worth {total_now:.2f}")

@@ -461,15 +461,77 @@ def record_history(sid, vnew, vused):
         )
 
 
+def backfill_history(sid, hist_new, hist_used):
+    """Add past (dated) prices to a set's value history, never overwriting a day already recorded."""
+    by_date: dict[str, list] = {}
+    for d, v in hist_new or []:
+        by_date.setdefault(d, [None, None])[0] = v
+    for d, v in hist_used or []:
+        by_date.setdefault(d, [None, None])[1] = v
+    today = date.today().isoformat()
+    added = 0
+    with db.tx() as c:
+        for d, (vn, vu) in by_date.items():
+            if d >= today:
+                continue
+            cur = c.execute("INSERT OR IGNORE INTO value_history(set_id,date,value_new,value_used) VALUES(?,?,?,?)",
+                            (sid, d, vn, vu))
+            added += cur.rowcount
+    return added
+
+
+def rebuild_collection_history():
+    """Work out past collection totals from per-set history, for days with no real snapshot.
+    Each set counts at its latest known price on or before that day (or its earliest price, if none yet)."""
+    sets = owned_sets()
+    if not sets:
+        return
+    basis = db.get_setting("opened_value_basis", "used")
+    series = {}
+    for s in sets:
+        rows = db.q("SELECT date, value_new, value_used FROM value_history WHERE set_id=? ORDER BY date", (s["id"],))
+        pts = []
+        for r in rows:
+            v = effective_value({**s, "value_new": r["value_new"], "value_used": r["value_used"], "value_override": None}, basis)
+            if v is not None:
+                pts.append((r["date"], v))
+        series[s["id"]] = pts
+    today = date.today().isoformat()
+    real = {r["date"] for r in db.q("SELECT date FROM collection_history WHERE COALESCE(estimated,0)=0")}
+    dates = sorted({d for pts in series.values() for d, _ in pts if d < today and d not in real})
+    if not dates:
+        return
+    spent = round(sum(s["spent"] or 0 for s in sets), 2)
+    rows = []
+    for d in dates:
+        total = 0.0
+        for s in sets:
+            if s.get("value_override") is not None:
+                total += s["value_override"]
+                continue
+            pts = series[s["id"]]
+            if not pts:
+                total += s["value"] or 0
+                continue
+            before = [v for pd, v in pts if pd <= d]
+            total += before[-1] if before else pts[0][1]
+        rows.append((d, round(total, 2), spent, len(sets)))
+    with db.tx() as c:
+        # estimated days can be recalculated as more history arrives; real daily snapshots are never touched
+        c.executemany("INSERT INTO collection_history(date,total_value,total_spent,set_count,estimated) VALUES(?,?,?,?,1) "
+                      "ON CONFLICT(date) DO UPDATE SET total_value=excluded.total_value, total_spent=excluded.total_spent, "
+                      "set_count=excluded.set_count WHERE collection_history.estimated=1", rows)
+
+
 def snapshot_collection():
     sets = owned_sets()
     total_v = sum(s["value"] or 0 for s in sets)
     total_s = sum(s["spent"] or 0 for s in sets)
     with db.tx() as c:
         c.execute(
-            "INSERT INTO collection_history(date,total_value,total_spent,set_count) VALUES(?,?,?,?) "
+            "INSERT INTO collection_history(date,total_value,total_spent,set_count,estimated) VALUES(?,?,?,?,0) "
             "ON CONFLICT(date) DO UPDATE SET total_value=excluded.total_value, total_spent=excluded.total_spent, "
-            "set_count=excluded.set_count",
+            "set_count=excluded.set_count, estimated=0",
             (date.today().isoformat(), round(total_v, 2), round(total_s, 2), len(sets)),
         )
 
@@ -535,6 +597,8 @@ async def refresh_values(ids=None):
                                  None if res["retired"] is None else int(res["retired"]), r["id"]),
                             )
                         record_history(r["id"], res["value_new"], res["value_used"])
+                        if backfill_history(r["id"], res.get("history_new"), res.get("history_used")):
+                            refresh_state["backfilled"] = True
                     else:
                         refresh_state["errors"].append(f"{r['set_number']}: not found")
                 except providers.QuotaExceeded:
@@ -550,6 +614,8 @@ async def refresh_values(ids=None):
         if ids is None:
             db.set_setting("last_refresh", date.today().isoformat())
     finally:
+        if refresh_state.pop("backfilled", False):
+            rebuild_collection_history()
         snapshot_collection()
         refresh_state["running"] = False
         if _pending_missing:
