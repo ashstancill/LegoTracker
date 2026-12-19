@@ -772,6 +772,28 @@ def remove_all():
     return {"ok": True}
 
 
+@app.post("/api/factory-reset")
+async def factory_reset(request: Request):
+    body = await request.json()
+    if body.get("confirm") != "RESET":
+        raise HTTPException(400, "Type RESET to confirm")
+    with db.tx() as c:
+        for t in ("set_tags", "value_history", "collection_history", "sets", "tags", "settings"):
+            c.execute(f"DELETE FROM {t}")
+        c.execute("DELETE FROM sqlite_sequence")
+    with db._lock:
+        db._conn.execute("VACUUM")
+    for f in os.listdir(db.IMAGE_DIR):
+        try:
+            os.remove(os.path.join(db.IMAGE_DIR, f))
+        except OSError:
+            pass
+    refresh_state.update(running=False, done=0, total=0, message="", errors=[])
+    request.session.clear()
+    log.warning("Factory reset: all data removed")
+    return {"ok": True}
+
+
 # ----------------------------------------------------------------- images
 _img_locks: dict[str, asyncio.Lock] = {}
 

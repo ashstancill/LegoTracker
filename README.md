@@ -10,7 +10,7 @@ A self-hosted tracker for a LEGO collection. It keeps what you spent, what the c
 - **Values:** updated daily from BrickLink's price guide (or BrickEconomy, with Premium). Sealed sets use the new price and opened sets the used price (you can change this). You can also fix a value by hand.
 - **Status:** Boxed, Unboxed, Displayed or In storage, plus free-form **storage tags** ("Box 3", "Loft") and a bag count.
 - **History:** collection value and per-set value over time.
-- **CSV import and export**, JSON backup and restore, an optional password, and a setup wizard.
+- **CSV import and export**, JSON backup and restore, an optional password, a setup wizard, and a full reset (type `RESET` to confirm) that returns to the wizard.
 
 ## Screenshots
 

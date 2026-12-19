@@ -596,7 +596,10 @@ async function openSettings(tab = "general") {
       <div class="provider"><h4>Export</h4><p>Download everything as a spreadsheet, or a full backup (sets, tags and value history) as JSON.</p>
         <a class="btn small" href="/api/export/csv">Download CSV</a> <a class="btn small" href="/api/backup">Download backup</a></div>
       <div class="provider"><h4>Restore backup</h4><p>Replaces the whole collection with a backup file.</p><input type="file" id="s-restore" accept=".json"></div>
-      <div class="provider"><h4 class="bad">Remove all sets</h4><p>Deletes every set, tag and value history entry. Settings and API keys stay.</p><button class="btn small danger" id="s-wipe">Remove everything</button></div>`,
+      <div class="provider"><h4 class="bad">Remove all sets</h4><p>Deletes every set, tag and value history entry. Settings, API keys and password stay.</p><button class="btn small danger" id="s-wipe">Remove all sets</button></div>
+      <div class="provider" style="border-color:color-mix(in srgb, var(--bad) 45%, var(--line))"><h4 class="bad">☢ Reset everything</h4>
+        <p>Wipes <b>all</b> data: sets, tags, value history, settings, API keys, password and cached images. LegoTracker goes back to the setup wizard. This can't be undone, so download a backup first.</p>
+        <div class="keyrow field"><input id="s-nuke-confirm" placeholder="Type RESET to confirm" autocomplete="off"><button class="btn small primary" id="s-nuke" disabled>Reset everything</button></div></div>`,
     password: S.state.password_from_env ? `<div class="note">The password comes from the APP_PASSWORD environment variable. Change it in your stack.</div>` :
       `<div class="form"><div class="field s6"><label>${st.has_password ? "New password" : "Set a password"}</label><input type="password" id="s-pw" autocomplete="new-password"><span class="hint">${st.has_password ? "Leave blank and save to remove the password." : "Leave blank for no password."}</span></div></div>
       ${st.has_password ? '<button class="btn small" id="s-logout" style="margin-top:12px">Log out</button>' : ""}`,
@@ -629,7 +632,15 @@ async function openSettings(tab = "general") {
   if (tab === "data") {
     $("#s-csv").onchange = async (e) => { const fd = new FormData(); fd.append("file", e.target.files[0]); try { const r = await api(`/import/csv?update=${$("#s-csv-update").checked ? 1 : 0}`, { method: "POST", body: fd }); toast([`Added ${r.added}`, r.updated && `updated ${r.updated}`, r.skipped && `skipped ${r.skipped} already in the collection`].filter(Boolean).join(", ")); closeModal(); reload(); } catch (err) { toast(err.message); } };
     $("#s-restore").onchange = async (e) => { if (!confirm("Replace the whole collection with this backup?")) return; const fd = new FormData(); fd.append("file", e.target.files[0]); try { const r = await api("/restore", { method: "POST", body: fd }); toast(`Restored ${r.sets} sets`); closeModal(); S.settings = await api("/settings"); reload(); } catch (err) { toast(err.message); } };
-    $("#s-wipe").onclick = async () => { if (!confirm("Remove every set? This can't be undone. Download a backup first if you're unsure.")) return; await api("/remove-all", { method: "POST" }); closeModal(); toast("All sets removed"); reload(); };
+    const nc = $("#s-nuke-confirm"), nb = $("#s-nuke");
+    nc.oninput = () => (nb.disabled = nc.value.trim() !== "RESET");
+    nb.onclick = async () => {
+      try { await api("/factory-reset", { method: "POST", body: { confirm: nc.value.trim() } }); }
+      catch (err) { return toast(err.message); }
+      try { localStorage.removeItem("lt.view"); } catch {}
+      location.reload();
+    };
+    $("#s-wipe").onclick = async () => { if (!confirm("Remove every set, tag and value history entry? Settings and keys stay. This can't be undone.")) return; await api("/remove-all", { method: "POST" }); closeModal(); toast("All sets removed"); reload(); };
   }
   if ($("#s-logout")) $("#s-logout").onclick = async () => { await api("/auth/logout", { method: "POST" }); location.reload(); };
 }
