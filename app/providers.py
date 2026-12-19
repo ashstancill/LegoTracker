@@ -1,12 +1,20 @@
-"""Lookups against BrickEconomy, Brickset and Rebrickable.
+"""Lookups against BrickLink, BrickEconomy, Brickset and Rebrickable.
 
-Every provider is optional; each needs its own (free) API key entered in Settings.
-- BrickEconomy: current market value (new + used), RRP, theme, retired status.
+Every provider is optional; each needs its own API key entered in Settings.
+- BrickLink: market value from the price guide (average sold price, new + used). Free account;
+  OAuth 1.0 keys tied to the IP address the server calls from.
+- BrickEconomy: current market value (new + used), RRP, theme, retired status. Needs Premium.
 - Brickset: names, theme/subtheme, pieces, regional RRP, images.
 - Rebrickable: name, year, pieces, images, theme tree (good fallback).
 """
+import base64
+import hashlib
+import hmac
 import json
+import secrets
+import time
 from datetime import date
+from urllib.parse import quote
 
 import httpx
 
@@ -164,12 +172,107 @@ async def rebrickable(client: httpx.AsyncClient, key: str, num: str, region: str
     }
 
 
+# ------------------------------------------------------------------- BrickLink
+BL_API = "https://api.bricklink.com/api/store/v1"
+# region: (country_code, wider region to fall back to)
+BL_REGIONS = {
+    "UK": ("UK", "europe"),
+    "US": ("US", "north_america"),
+    "CA": ("CA", "north_america"),
+    "EU": (None, "eu"),
+    "AU": ("AU", "oceania"),
+}
+
+
+def _pct(v) -> str:
+    return quote(str(v), safe="~-._")
+
+
+def oauth1_header(method, url, params, consumer_key, consumer_secret, token, token_secret,
+                  nonce=None, timestamp=None):
+    """OAuth 1.0a HMAC-SHA1 Authorization header (RFC 5849)."""
+    oauth = {
+        "oauth_consumer_key": consumer_key,
+        "oauth_nonce": nonce or secrets.token_hex(12),
+        "oauth_signature_method": "HMAC-SHA1",
+        "oauth_timestamp": str(timestamp or int(time.time())),
+        "oauth_token": token,
+        "oauth_version": "1.0",
+    }
+    allp = sorted((_pct(k), _pct(v)) for k, v in {**params, **oauth}.items())
+    base = "&".join([method.upper(), _pct(url), _pct("&".join(f"{k}={v}" for k, v in allp))])
+    key = f"{_pct(consumer_secret)}&{_pct(token_secret)}"
+    oauth["oauth_signature"] = base64.b64encode(hmac.new(key.encode(), base.encode(), hashlib.sha1).digest()).decode()
+    return "OAuth " + ", ".join(f'{_pct(k)}="{_pct(v)}"' for k, v in sorted(oauth.items()))
+
+
+async def _bl_get(client, creds, path, params=None):
+    url = f"{BL_API}{path}"
+    params = {k: v for k, v in (params or {}).items() if v is not None}
+    hdr = oauth1_header("GET", url, params, *creds)
+    r = await client.get(url, params=params, headers={"Authorization": hdr, "User-Agent": UA})
+    j = r.json() if r.content else {}
+    meta = j.get("meta") or {}
+    code = meta.get("code", r.status_code)
+    if code == 429 or "exceed" in (meta.get("description") or "").lower():
+        raise QuotaExceeded(meta.get("description") or "BrickLink daily limit")
+    if code == 404 or meta.get("message") == "RESOURCE_NOT_FOUND":
+        return None
+    if code != 200:
+        raise RuntimeError(f"BrickLink {code}: {meta.get('description') or meta.get('message') or r.text[:120]}")
+    return j.get("data")
+
+
+async def _bl_price(client, creds, num, cond, currency, country, wider):
+    """Average price over the last 6 months of sales; falls back to a wider region, then current listings."""
+    attempts = []
+    if country:
+        attempts.append(("sold", {"country_code": country}))
+    attempts.append(("sold", {"region": wider}))
+    if country:
+        attempts.append(("stock", {"country_code": country}))
+    attempts.append(("stock", {"region": wider}))
+    for guide, where in attempts:
+        d = await _bl_get(client, creds, f"/items/SET/{full_number(num)}/price", {
+            "guide_type": guide, "new_or_used": cond, "currency_code": currency, "vat": "Y", **where,
+        })
+        if d is None:
+            return None
+        avg = _num(d.get("qty_avg_price")) or _num(d.get("avg_price"))
+        if avg and int(d.get("total_quantity") or d.get("unit_quantity") or 0) > 0:
+            return round(avg, 2)
+    return None
+
+
+async def bricklink(client: httpx.AsyncClient, creds, num: str, region: str = "UK"):
+    """creds = (consumer_key, consumer_secret, token, token_secret)."""
+    currency = REGIONS.get(region, REGIONS["UK"])[0]
+    country, wider = BL_REGIONS.get(region, BL_REGIONS["UK"])
+    item = await _bl_get(client, creds, f"/items/SET/{full_number(num)}")
+    if not item:
+        return None
+    vn = await _bl_price(client, creds, num, "N", currency, country, wider)
+    vu = await _bl_price(client, creds, num, "U", currency, country, wider)
+    img = item.get("image_url") or ""
+    if img.startswith("//"):
+        img = "https:" + img
+    return {
+        "title": item.get("name"),
+        "year": item.get("year_released"),
+        "image_url": img or None,
+        "value_new": vn,
+        "value_used": vu,
+        "retired": None,
+    }
+
+
 # ---------------------------------------------------------------------- merged
 async def lookup(num: str, keys: dict, region: str = "UK"):
     """Ask every configured provider, merge. Brickset > BrickEconomy > Rebrickable for catalogue data."""
     results, errors = {}, {}
     async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=True) as client:
-        for name, fn in (("brickset", brickset), ("brickeconomy", brickeconomy), ("rebrickable", rebrickable)):
+        for name, fn in (("brickset", brickset), ("brickeconomy", brickeconomy), ("rebrickable", rebrickable),
+                         ("bricklink", bricklink)):
             k = keys.get(name)
             if not k:
                 continue
@@ -183,7 +286,7 @@ async def lookup(num: str, keys: dict, region: str = "UK"):
                 errors[name] = str(e)[:200]
 
     merged = {"set_number": short_number(num)}
-    order = ["brickset", "brickeconomy", "rebrickable"]
+    order = ["brickset", "brickeconomy", "rebrickable", "bricklink"]
     for field in ("title", "theme", "subtheme", "pieces", "minifigs", "year", "retired", "rrp", "image_url"):
         for p in order:
             v = results.get(p, {}).get(field)
@@ -191,8 +294,10 @@ async def lookup(num: str, keys: dict, region: str = "UK"):
                 merged[field] = v
                 break
     be = results.get("brickeconomy") or {}
-    merged["value_new"] = be.get("value_new")
-    merged["value_used"] = be.get("value_used")
+    bl = results.get("bricklink") or {}
+    merged["value_new"] = be.get("value_new") if be.get("value_new") is not None else bl.get("value_new")
+    merged["value_used"] = be.get("value_used") if be.get("value_used") is not None else bl.get("value_used")
+    merged["value_source"] = "brickeconomy" if be.get("value_new") is not None else ("bricklink" if bl else None)
     merged["sources"] = list(results.keys())
     merged["errors"] = errors
     merged["found"] = bool(results)
@@ -210,6 +315,18 @@ async def test_key(provider: str, key: str):
                 "https://rebrickable.com/api/v3/lego/sets/10274-1/", headers={"Authorization": f"key {key}"}
             )
             return r.status_code == 200, "Key OK" if r.status_code == 200 else f"HTTP {r.status_code}"
+        if provider == "bricklink":
+            creds = key if isinstance(key, (list, tuple)) else None
+            if not creds or not all(creds):
+                return False, "All four BrickLink values are needed"
+            try:
+                item = await _bl_get(client, creds, "/items/SET/10497-1")
+            except RuntimeError as e:
+                msg = str(e)
+                if "401" in msg or "IP" in msg.upper():
+                    msg += " (check the four values, and that the token's IP matches this server's public IP)"
+                return False, msg
+            return bool(item), "Keys OK" if item else "Unexpected reply"
         if provider == "brickeconomy":
             r = await client.get(
                 "https://www.brickeconomy.com/api/v1/set/10274-1",
@@ -218,6 +335,8 @@ async def test_key(provider: str, key: str):
             )
             if r.status_code == 200:
                 return True, "Key OK (uses 1 of your daily calls)"
+            if r.status_code in (401, 403):
+                return False, f"HTTP {r.status_code}. The API needs BrickEconomy Premium"
             try:
                 return False, r.json().get("message") or r.json().get("error") or f"HTTP {r.status_code}"
             except Exception:

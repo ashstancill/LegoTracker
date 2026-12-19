@@ -84,7 +84,7 @@ function render() {
     <header class="topbar">
       <div class="brand"><img src="/static/icon.svg" alt=""><span>LegoTracker</span><small id="cname"></small></div>
       <div class="spacer"></div>
-      <button class="btn ghost" id="b-refresh" title="Update values from BrickEconomy">${ICON.refresh}<span class="hide-sm">Update values</span></button>
+      <button class="btn ghost" id="b-refresh" title="Update values">${ICON.refresh}<span class="hide-sm">Update values</span></button>
       <button class="btn ghost" id="b-settings" title="Settings">${ICON.gear}<span class="hide-sm">Settings</span></button>
       <button class="btn primary" id="b-add" title="Add set (N)">${ICON.plus}<span class="hide-sm">Add set</span></button>
     </header>
@@ -114,7 +114,7 @@ function renderLogin(app) {
 
 /* ---------------- wizard ---------------- */
 function renderWizard(app) {
-  const w = { step: 0, collection_name: "My LEGO", region: "UK", key_brickeconomy: "", key_brickset: "", key_rebrickable: "", password: "", imported: null };
+  const w = { step: 0, collection_name: "My LEGO", region: "UK", password: "", imported: null };
   const steps = [
     () => `<div class="wiz-head"><img src="/static/icon.svg" alt=""><h1>Welcome to LegoTracker</h1><p>Track your sets, what you paid and what they're worth now. This takes about a minute.</p></div>
       <div class="wiz-body form">
@@ -140,21 +140,21 @@ function renderWizard(app) {
     const collect = () => {
       if ($("#w-name")) w.collection_name = $("#w-name").value;
       if ($("#w-region")) w.region = $("#w-region").value;
-      for (const p of ["brickeconomy", "brickset", "rebrickable"]) if ($(`#k-${p}`)) w[`key_${p}`] = $(`#k-${p}`).value.trim();
+      if ($("#k-brickset")) Object.assign(w, readKeys(app));
       if ($("#w-pw")) w.password = $("#w-pw").value;
     };
     wireProviderTests(app, () => ({}));
     $("#w-back") && ($("#w-back").onclick = () => { collect(); w.step--; draw(); });
     $("#w-next").onclick = async () => {
       collect();
-      if (w.step === 1) await api("/settings", { method: "PUT", body: { region: w.region, key_brickeconomy: w.key_brickeconomy, key_brickset: w.key_brickset, key_rebrickable: w.key_rebrickable } });
+      if (w.step === 1) await api("/settings", { method: "PUT", body: { region: w.region, ...pickKeys(w) } });
       if (w.step < steps.length - 1) { w.step++; return draw(); }
-      const body = { collection_name: w.collection_name, region: w.region, key_brickeconomy: w.key_brickeconomy, key_brickset: w.key_brickset, key_rebrickable: w.key_rebrickable };
+      const body = { collection_name: w.collection_name, region: w.region, ...pickKeys(w) };
       if (w.password) body.password = w.password;
       await api("/setup", { method: "POST", body });
       S.state = await api("/state");
       await loadAll(); render();
-      if (w.key_brickeconomy && S.sets.length) toast("Fetching current values in the background…"), startRefreshAll();
+      if (S.settings.value_source_active && S.sets.length) toast("Fetching current values in the background…"), startRefreshAll();
     };
     const file = $("#w-file");
     if (file) {
@@ -172,23 +172,42 @@ function renderWizard(app) {
   draw();
 }
 
+const KEY_FIELDS = ["key_brickeconomy", "key_brickset", "key_rebrickable", "key_bl_consumer_key", "key_bl_consumer_secret", "key_bl_token", "key_bl_token_secret"];
+function readKeys(root) { const o = {}; KEY_FIELDS.forEach((k) => { const el = $(`#${k}`, root); if (el) o[k] = el.value.trim(); }); return o; }
+function pickKeys(w) { return Object.fromEntries(KEY_FIELDS.filter((k) => k in w).map((k) => [k, w[k]])); }
+
 function providerBlocks(vals, masked = false) {
+  const badge = (on) => (masked ? `<span class="badge ${on ? "on" : ""}">${on ? "Connected" : "Not set"}</span>` : "");
+  const inp = (k, ph) => `<input id="${k}" placeholder="${ph}" value="${esc(vals[k] || "")}" autocomplete="off" spellcheck="false">`;
+  const bl = `<div class="provider">
+    <h4>BrickLink ${badge(vals.key_bricklink_set)} <span class="badge">Values</span></h4>
+    <p>Market values from BrickLink's price guide: the average sold price over the last 6 months, new and used, in your currency. Free with a BrickLink account.
+      <a href="https://www.bricklink.com/v2/api/register_consumer.page" target="_blank" rel="noopener">Register for API access ↗</a><br>
+      <span class="src">Under <b>Access Tokens</b>, add a token for your server's <b>public</b> IP address (BrickLink only accepts calls from it), then copy all four values here.</span></p>
+    <div class="form">
+      <div class="field">${inp("key_bl_consumer_key", "Consumer key")}</div><div class="field">${inp("key_bl_consumer_secret", "Consumer secret")}</div>
+      <div class="field">${inp("key_bl_token", "Token value")}</div><div class="field">${inp("key_bl_token_secret", "Token secret")}</div>
+    </div>
+    <div style="margin-top:8px"><button class="btn small" data-test="bricklink" type="button">Test</button> <span class="src" id="t-bricklink"></span></div></div>`;
   const P = [
-    ["brickeconomy", "BrickEconomy", "Current market value (new and used), RRP and retired status. This keeps your collection's value up to date. 100 lookups a day.", "https://www.brickeconomy.com/api"],
-    ["brickset", "Brickset", "Names, theme and subtheme, piece counts, regional RRP and box images. Free key from your Brickset account.", "https://brickset.com/tools/webservices/requestkey"],
-    ["rebrickable", "Rebrickable", "A backup for names, pieces, year and images, and good for promos and GWPs.", "https://rebrickable.com/api/"],
+    ["brickset", "Brickset", "Names, theme and subtheme, piece counts, regional RRP, retired status and box images. Free key from your Brickset account.", "https://brickset.com/tools/webservices/requestkey"],
+    ["rebrickable", "Rebrickable", "A backup for names, pieces, year and images, and good for promos and GWPs. Free.", "https://rebrickable.com/api/"],
+    ["brickeconomy", "BrickEconomy", "An alternative value source. Its API needs BrickEconomy <b>Premium</b> (paid) and allows 100 calls a day. Leave it blank if you use BrickLink.", "https://www.brickeconomy.com/api-reference"],
   ];
-  return P.map(([id, name, desc, url]) => `<div class="provider">
-    <h4>${name} ${masked ? `<span class="badge ${vals[`key_${id}_set`] ? "on" : ""}">${vals[`key_${id}_set`] ? "Connected" : "Not set"}</span>` : ""}</h4>
+  return bl + P.map(([id, name, desc, url]) => `<div class="provider">
+    <h4>${name} ${badge(vals[`key_${id}_set`])}${id === "brickeconomy" ? ' <span class="badge">Values</span>' : ""}</h4>
     <p>${desc} <a href="${url}" target="_blank" rel="noopener">Get a key ↗</a></p>
-    <div class="keyrow field"><input id="k-${id}" placeholder="API key" value="${esc(vals[`key_${id}`] || "")}" autocomplete="off" spellcheck="false">
+    <div class="keyrow field">${inp(`key_${id}`, "API key")}
     <button class="btn small" data-test="${id}" type="button">Test</button></div><div class="src" id="t-${id}"></div></div>`).join("");
 }
 function wireProviderTests(root) {
   $$("[data-test]", root).forEach((b) => (b.onclick = async () => {
     const id = b.dataset.test, out = $(`#t-${id}`);
     out.textContent = "Testing…";
-    const r = await api("/settings/test-key", { method: "POST", body: { provider: id, key: $(`#k-${id}`).value.trim() } });
+    const body = id === "bricklink"
+      ? { provider: id, keys: Object.fromEntries(["consumer_key", "consumer_secret", "token", "token_secret"].map((x) => [x, $(`#key_bl_${x}`, root).value.trim()])) }
+      : { provider: id, key: $(`#key_${id}`, root).value.trim() };
+    const r = await api("/settings/test-key", { method: "POST", body });
     out.innerHTML = `<span class="${r.ok ? "good" : "bad"}">${r.ok ? "✓" : "✗"} ${esc(r.message)}</span>`;
   }));
 }
@@ -462,7 +481,7 @@ async function openSet(id) {
     await api(`/sets/${id}`, { method: "DELETE" }); closeModal(); toast("Deleted"); reload();
   };
   $("#d-refresh").onclick = async (e) => {
-    if (!S.settings.key_brickeconomy_set) return toast("Add a BrickEconomy key in Settings first");
+    if (!S.settings.value_source_active) return toast("Set up BrickLink in Settings → Data sources first");
     e.currentTarget.disabled = true;
     const r = await api(`/sets/${id}/refresh`, { method: "POST" });
     toast(r.status.errors?.[0] || r.status.message || "Updated");
@@ -480,7 +499,7 @@ function openAdd() {
   const m = modal(`<div class="modal-head"><h2>Add a set</h2><button class="x">${ICON.x}</button></div>
     <div class="modal-body">
       <form class="lookup" id="lk"><input id="lk-num" placeholder="Set number, e.g. 10497" inputmode="numeric" autocomplete="off" autofocus><button class="btn primary">Look up</button></form>
-      <div id="lk-out">${!S.settings.key_brickset_set && !S.settings.key_brickeconomy_set && !S.settings.key_rebrickable_set ? '<div class="note">No data sources are connected, so you\'ll fill the details in by hand. Add a free API key in Settings → Data sources and the details fill in automatically.</div>' : '<p class="src">Type the number off the box and press Enter.</p>'}</div>
+      <div id="lk-out">${!S.settings.key_brickset_set && !S.settings.key_brickeconomy_set && !S.settings.key_rebrickable_set && !S.settings.key_bricklink_set ? '<div class="note">No data sources are connected, so you\'ll fill the details in by hand. Add free keys in Settings → Data sources and the details fill in automatically.</div>' : '<p class="src">Type the number off the box and press Enter.</p>'}</div>
       <div id="lk-form"></div>
     </div>
     <div class="modal-foot" id="lk-foot" hidden><div class="spacer"></div><button class="btn x">Cancel</button><button class="btn primary" id="lk-save">Add to collection</button></div>`);
@@ -523,7 +542,7 @@ function openAdd() {
 
 /* ---------------- refresh ---------------- */
 async function startRefreshAll() {
-  if (!S.settings.key_brickeconomy_set) { toast("Add a BrickEconomy API key in Settings to fetch values"); return openSettings("sources"); }
+  if (!S.settings.value_source_active) { toast("Set up BrickLink in Settings to fetch values"); return openSettings("sources"); }
   try { S.refresh = await api("/refresh-all", { method: "POST" }); renderMain(); pollRefresh(); } catch (e) { toast(e.message); }
 }
 let polling = false;
@@ -554,15 +573,17 @@ async function openSettings(tab = "general") {
       <div class="field"><label>Region</label><select id="s-region">${Object.entries({ UK: "United Kingdom (£)", US: "United States ($)", EU: "Europe (€)", CA: "Canada ($)", AU: "Australia ($)" }).map(([k, v]) => `<option value="${k}" ${st.region === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
       <div class="field"><label>Value opened sets at</label><select id="s-basis"><option value="used" ${st.opened_value_basis === "used" ? "selected" : ""}>Used price (more realistic)</option><option value="new" ${st.opened_value_basis === "new" ? "selected" : ""}>New price</option></select><span class="hint">Boxed sets always use the new price.</span></div>
       <div class="section-title">Automatic value updates</div>
-      <div class="field"><label class="check"><input type="checkbox" id="s-auto" ${st.refresh_enabled === "1" ? "checked" : ""}> Update values once a day</label><span class="hint">Uses one BrickEconomy call per set (100 a day on the free tier).</span></div>
+      <div class="field"><label class="check"><input type="checkbox" id="s-auto" ${st.refresh_enabled === "1" ? "checked" : ""}> Update values once a day</label><span class="hint">${st.value_source_active === "brickeconomy" ? "Uses one BrickEconomy call per set (100 a day)." : st.value_source_active === "bricklink" ? "Uses 3–9 BrickLink calls per set." : "Needs a value source in Data sources."}</span></div>
       <div class="field"><label>From (hour, 24h)</label><input id="s-hour" type="number" min="0" max="23" value="${esc(st.refresh_hour)}"></div>
       <div class="field s6"><span class="hint">Last full update: ${esc(st.last_refresh || "never")}</span></div></div>`,
-    sources: `<p class="src" style="margin-top:0">When you add a set, every connected source is asked and the answers are combined. Only BrickEconomy provides values.</p>${providerBlocks(st, true)}`,
+    sources: `<p class="src" style="margin-top:0">When you add a set, every connected source is asked and the answers are combined. Values come from BrickLink or BrickEconomy.</p>
+      ${st.key_bricklink_set && st.key_brickeconomy_set ? `<div class="field" style="margin-bottom:12px"><label>Use for values</label><select id="s-vprov"><option value="bricklink" ${st.value_provider !== "brickeconomy" ? "selected" : ""}>BrickLink</option><option value="brickeconomy" ${st.value_provider === "brickeconomy" ? "selected" : ""}>BrickEconomy</option></select></div>` : ""}
+      ${providerBlocks(st, true)}`,
     tags: `<p class="src" style="margin-top:0">Tags say where a set lives, for example "Box 3", "Loft" or "Shelf A". You can also create them while editing a set.</p>
       <div class="taglist">${S.tags.map((t) => `<div class="row" data-tid="${t.id}"><input value="${esc(t.name)}"><span class="src">${t.count} set${t.count === 1 ? "" : "s"}</span><button class="btn small danger ghost" data-del>Delete</button></div>`).join("") || '<p class="src">No tags yet.</p>'}</div>
       <form class="keyrow field" id="newtag" style="margin-top:12px"><input placeholder="New tag name"><button class="btn small">Add</button></form>`,
     data: `<div class="provider"><h4>Import CSV</h4><p>Adds sets from a spreadsheet. Columns are matched by name, so a <b>Set Number, Title, Theme, Subtheme, Pieces, RRP, Value…, Released, Retired?, Storage Box, # Bags</b> sheet imports as-is. <a href="/static/example.csv" download>Example file</a></p>
-        <label class="check" style="margin-bottom:8px"><input type="checkbox" id="s-csv-update"> Update sets I already have <span class="src">(otherwise they're skipped; values fetched from BrickEconomy and your own changes to status are kept unless the sheet has a Status column)</span></label>
+        <label class="check" style="margin-bottom:8px"><input type="checkbox" id="s-csv-update"> Update sets I already have <span class="src">(otherwise they're skipped; values fetched from BrickLink or BrickEconomy, and your own changes to status are kept unless the sheet has a Status column)</span></label>
         <input type="file" id="s-csv" accept=".csv,text/csv"></div>
       <div class="provider"><h4>Export</h4><p>Download everything as a spreadsheet, or a full backup (sets, tags and value history) as JSON.</p>
         <a class="btn small" href="/api/export/csv">Download CSV</a> <a class="btn small" href="/api/backup">Download backup</a></div>
@@ -583,7 +604,7 @@ async function openSettings(tab = "general") {
   if (save) save.onclick = async () => {
     let body = {};
     if (tab === "general") body = { collection_name: $("#s-name").value, region: $("#s-region").value, opened_value_basis: $("#s-basis").value, refresh_enabled: $("#s-auto").checked ? "1" : "0", refresh_hour: $("#s-hour").value };
-    if (tab === "sources") for (const p of ["brickeconomy", "brickset", "rebrickable"]) body[`key_${p}`] = $(`#k-${p}`).value.trim();
+    if (tab === "sources") { body = readKeys(m); if ($("#s-vprov")) body.value_provider = $("#s-vprov").value; }
     if (tab === "password") body = { password: $("#s-pw").value };
     S.settings = await api("/settings", { method: "PUT", body });
     S.state = await api("/state");

@@ -7,7 +7,7 @@ A self-hosted tracker for a LEGO collection. It keeps what you spent, what the c
 - **Image grid or list**, sort by theme, value, gain, pieces, year and more, and group by theme, status, storage tag, year or retired status.
 - **Add by set number.** Type the number off the box and the name, theme, subtheme, pieces, RRP, year, retired status, image and current value fill in.
 - **Spending:** RRP by default, or tick *I paid a different amount* to record what you actually paid.
-- **Values:** updated daily from BrickEconomy. Sealed sets use the new price and opened sets the used price (you can change this). You can also fix a value by hand.
+- **Values:** updated daily from BrickLink's price guide (or BrickEconomy, with Premium). Sealed sets use the new price and opened sets the used price (you can change this). You can also fix a value by hand.
 - **Status:** Boxed, Unboxed, Displayed or In storage, plus free-form **storage tags** ("Box 3", "Loft") and a bag count.
 - **History:** collection value and per-set value over time.
 - **CSV import and export**, JSON backup and restore, an optional password, and a setup wizard.
@@ -26,17 +26,26 @@ A self-hosted tracker for a LEGO collection. It keeps what you spent, what the c
 
 ## Data sources
 
-Every source is optional and free. Add keys in the setup wizard or in **Settings → Data sources**.
+Every source is optional. Add keys in the setup wizard or in **Settings → Data sources**.
 
-| Source | Used for | Key |
+| Source | Used for | Cost |
 | --- | --- | --- |
-| [BrickEconomy](https://www.brickeconomy.com/api) | Current value (new/used), RRP, retired status | 100 calls/day |
-| [Brickset](https://brickset.com/tools/webservices/requestkey) | Names, theme/subtheme, pieces, regional RRP, images | Free with an account |
-| [Rebrickable](https://rebrickable.com/api/) | Fallback for names, pieces, year and images | Free with an account |
+| [BrickLink](https://www.bricklink.com/v2/api/register_consumer.page) | **Values:** average sold price over the last 6 months, new and used, in your currency. Also names, year and images | Free account |
+| [Brickset](https://brickset.com/tools/webservices/requestkey) | Names, theme/subtheme, pieces, regional RRP, retired status, images | Free account |
+| [Rebrickable](https://rebrickable.com/api/) | Fallback for names, pieces, year and images | Free account |
+| [BrickEconomy](https://www.brickeconomy.com/api-reference) | **Values** (alternative): estimated value new/used, RRP, retired status | Premium membership; 100 calls/day |
 
-Without any keys, you fill in set details yourself. Images still load from public set image URLs where available, and are cached in the data folder.
+### Setting up BrickLink
 
-The daily value update uses one BrickEconomy call per set. If a collection is larger than the daily allowance, the update stops at the limit and carries on the next day.
+1. Sign in to BrickLink and open [API registration](https://www.bricklink.com/v2/api/register_consumer.page). Register to get a **consumer key** and **consumer secret**.
+2. Under **Access Tokens**, add a token for the **public IP address** your server's traffic leaves from. BrickLink only accepts calls from registered IPs. If your home IP changes, add a new token for the new IP.
+3. Paste all four values (consumer key, consumer secret, token value, token secret) into LegoTracker and press **Test**.
+
+Prices are looked up for your country first. If there have been no sales there, it falls back to the wider region (for the UK, Europe), and if there are still no sales, to the average of current listings.
+
+Without a value source, you can still enter values by hand on each set. Without any keys, you fill in set details yourself; images still load from public set image URLs where available, and are cached in the data folder.
+
+The daily value update refreshes the stalest values first, so a run stopped by an API limit carries on the next day.
 
 ## Run it
 

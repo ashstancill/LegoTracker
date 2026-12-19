@@ -109,6 +109,11 @@ SETTING_KEYS = {
     "key_brickeconomy": "",
     "key_brickset": "",
     "key_rebrickable": "",
+    "key_bl_consumer_key": "",
+    "key_bl_consumer_secret": "",
+    "key_bl_token": "",
+    "key_bl_token_secret": "",
+    "value_provider": "auto",  # auto | bricklink | brickeconomy
     "refresh_enabled": "1",
     "refresh_hour": "4",
     "opened_value_basis": "used",  # value for unboxed/displayed sets: used | new
@@ -119,13 +124,20 @@ SETTING_KEYS = {
 def settings_dict(mask=True):
     out = {k: db.get_setting(k, v) for k, v in SETTING_KEYS.items()}
     if mask:
-        for k in ("key_brickeconomy", "key_brickset", "key_rebrickable"):
+        for k in [k for k in SETTING_KEYS if k.startswith("key_")]:
             out[k + "_set"] = bool(out[k])
             out[k] = ("•" * 8 + out[k][-4:]) if out[k] else ""
+        out["key_bricklink_set"] = all(out[f"key_bl_{x}_set"] for x in ("consumer_key", "consumer_secret", "token", "token_secret"))
+    out["value_source_active"] = value_provider()
     region = out["region"] if out["region"] in providers.REGIONS else "UK"
     out["currency"], out["symbol"] = providers.REGIONS[region][:2]
     out["has_password"] = bool(db.get_setting("password_hash"))
     return out
+
+
+def bl_creds():
+    c = tuple(db.get_setting(f"key_bl_{x}", "") for x in ("consumer_key", "consumer_secret", "token", "token_secret"))
+    return c if all(c) else None
 
 
 def api_keys():
@@ -133,7 +145,17 @@ def api_keys():
         "brickeconomy": db.get_setting("key_brickeconomy", ""),
         "brickset": db.get_setting("key_brickset", ""),
         "rebrickable": db.get_setting("key_rebrickable", ""),
+        "bricklink": bl_creds(),
     }
+
+
+def value_provider():
+    """Which source the daily value update uses: 'bricklink', 'brickeconomy' or None."""
+    pref = db.get_setting("value_provider", "auto")
+    have = {"brickeconomy": bool(db.get_setting("key_brickeconomy")), "bricklink": bool(bl_creds())}
+    if pref in have and have[pref]:
+        return pref
+    return "brickeconomy" if have["brickeconomy"] else ("bricklink" if have["bricklink"] else None)
 
 
 @app.get("/api/settings")
@@ -163,6 +185,17 @@ async def test_key(request: Request):
     body = await request.json()
     provider = body.get("provider")
     key = body.get("key") or ""
+    if provider == "bricklink":
+        vals = body.get("keys") or {}
+        key = tuple(
+            (vals.get(x) or "") if (vals.get(x) and not vals.get(x).startswith("•")) else db.get_setting(f"key_bl_{x}", "")
+            for x in ("consumer_key", "consumer_secret", "token", "token_secret")
+        )
+        try:
+            ok, msg = await providers.test_key("bricklink", key)
+        except Exception as e:
+            ok, msg = False, str(e)[:200]
+        return {"ok": ok, "message": msg}
     if key.startswith("•") or not key:
         key = db.get_setting(f"key_{provider}", "")
     if not key:
@@ -282,13 +315,13 @@ def set_tags(sid, tags):
 
 
 def insert_set(data, tags=None):
-    src = data.get("value_source") if data.get("value_source") in ("import", "brickeconomy", "manual") else None
+    src = data.get("value_source") if data.get("value_source") in ("import", "brickeconomy", "bricklink", "manual") else None
     data = clean(data)
     data.setdefault("status", "displayed")
     data["added"] = datetime.now().isoformat(timespec="seconds")
     if data.get("value_new") is not None or data.get("value_used") is not None:
         data["value_updated"] = data["added"]
-        data["value_source"] = src or "brickeconomy"
+        data["value_source"] = src or value_provider() or "manual"
     cols = list(data.keys())
     with db.tx() as c:
         cur = c.execute(
@@ -373,13 +406,17 @@ refresh_state = {"running": False, "done": 0, "total": 0, "message": "", "errors
 
 
 async def refresh_values(ids=None):
-    key = db.get_setting("key_brickeconomy", "")
-    if not key:
-        refresh_state.update(running=False, message="No BrickEconomy key set")
+    source = value_provider()
+    if not source:
+        refresh_state.update(running=False, message="No value source set up")
         return
     if refresh_state["running"]:
         return
     region = db.get_setting("region", "UK")
+    if source == "brickeconomy":
+        key, fetch, pause = db.get_setting("key_brickeconomy", ""), providers.brickeconomy, 2.2  # 30/min max
+    else:
+        key, fetch, pause = bl_creds(), providers.bricklink, 1.0
     # Stalest first, so a run cut short by the daily limit picks up where it left off next time
     sql = ("SELECT id, set_number FROM sets WHERE set_number != '' {} "
            "ORDER BY value_updated IS NOT NULL, value_updated, id")
@@ -392,14 +429,14 @@ async def refresh_values(ids=None):
         async with httpx.AsyncClient(timeout=providers.TIMEOUT) as client:
             for i, r in enumerate(rows):
                 try:
-                    res = await providers.brickeconomy(client, key, r["set_number"], region)
+                    res = await fetch(client, key, r["set_number"], region)
                     if res:
                         now = datetime.now().isoformat(timespec="seconds")
                         with db.tx() as c:
                             c.execute(
-                                "UPDATE sets SET value_new=?, value_used=?, value_updated=?, value_source='brickeconomy', "
+                                "UPDATE sets SET value_new=?, value_used=?, value_updated=?, value_source=?, "
                                 "retired=COALESCE(?, retired) WHERE id=?",
-                                (res["value_new"], res["value_used"], now,
+                                (res["value_new"], res["value_used"], now, source,
                                  None if res["retired"] is None else int(res["retired"]), r["id"]),
                             )
                         record_history(r["id"], res["value_new"], res["value_used"])
@@ -412,7 +449,7 @@ async def refresh_values(ids=None):
                     refresh_state["errors"].append(f"{r['set_number']}: {str(e)[:120]}")
                 refresh_state["done"] = i + 1
                 if len(rows) > 1:
-                    await asyncio.sleep(2.2)  # stay under 30/min
+                    await asyncio.sleep(pause)
             else:
                 refresh_state["message"] = f"Updated {len(rows)} set(s)."
         if ids is None:
@@ -431,8 +468,8 @@ async def refresh_one(sid: int):
 
 @app.post("/api/refresh-all")
 async def refresh_all():
-    if not db.get_setting("key_brickeconomy"):
-        raise HTTPException(400, "Add a BrickEconomy API key in Settings first")
+    if not value_provider():
+        raise HTTPException(400, "Set up BrickLink (or BrickEconomy Premium) in Settings first")
     asyncio.create_task(refresh_values())
     await asyncio.sleep(0.1)
     return refresh_state
@@ -449,7 +486,7 @@ async def scheduler():
             snapshot_collection()
             if (
                 db.get_setting("refresh_enabled", "1") == "1"
-                and db.get_setting("key_brickeconomy")
+                and value_provider()
                 and db.get_setting("last_refresh", "") != date.today().isoformat()
                 and datetime.now().hour >= int(db.get_setting("refresh_hour", "4") or 4)
             ):
